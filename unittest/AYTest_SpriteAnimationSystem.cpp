@@ -1,4 +1,5 @@
 #include <AYEntity.h>
+#include <AYEntity/LipSyncPresenter2D.h>
 #include <AYEntity/SpriteAnimationSystem.h>
 #include <AYEntity/SpriteClipPresenter2D.h>
 #include <AYEntity/World.h>
@@ -307,6 +308,54 @@ TEST_CASE(sprite_clip_attachment_follows_mirrored_socket_with_own_clock)
     CHECK_FALSE(sprite.visible);
     CHECK_FLOAT_EQ(socket.position.x, 6.0f, 1e-6f);
     CHECK_FLOAT_EQ(sprite.sourceRectMin.x, 0.5f, 1e-6f);
+}
+
+
+TEST_CASE(lip_sync_png_uses_socket_and_mirrored_pivot)
+{
+    ayt::ay2d::SpriteClipSet2D clipSet;
+    clipSet.pages.push_back({"actor.png", 32, 16});
+    ayt::ay2d::SpriteClipFrame2D face;
+    face.width = face.height = face.canvasWidth = face.canvasHeight = 16;
+    face.pivotX = 8;
+    face.pivotY = 12;
+    face.sockets = {{"mouth", 11, 5}};
+    auto missing = face;
+    missing.x = 16;
+    missing.sockets.clear();
+    clipSet.clips.push_back({"face", true, {face, missing}});
+    ayt::ay2d::SpriteClipPlayer2D player;
+    CHECK(player.select(clipSet, "face"));
+
+    ayt::entity::Transform socket;
+    ayt::entity::Transform visual;
+    SpriteComponent sprite;
+    sprite.texturePath = "old.png";
+    sprite.residentAlbedoTextureId = 12;
+    sprite.sourceRectMin = {0.5f, 0.5f};
+    const ayt::ay2d::LipSyncMouth2D mouth{"A", "mouths/A.png", {1, 2}};
+    CHECK(ayt::entity::presentLipSyncAttachment2D(
+        player, "mouth", 2.0f, true, &mouth, "mouths/A.png", 6, 8, socket, visual, sprite));
+    CHECK(sprite.visible);
+    CHECK(sprite.texturePath == "mouths/A.png");
+    CHECK(sprite.residentAlbedoTextureId == 0u);
+    CHECK(sprite.flip == 1);
+    CHECK_FLOAT_EQ(socket.position.x, -6.0f, 1e-6f);
+    CHECK_FLOAT_EQ(socket.position.y, 14.0f, 1e-6f);
+    CHECK_FLOAT_EQ(visual.position.x, -4.0f, 1e-6f);
+    CHECK_FLOAT_EQ(visual.position.y, -4.0f, 1e-6f);
+    CHECK_FLOAT_EQ(visual.scale.x, 12.0f, 1e-6f);
+    CHECK_FLOAT_EQ(sprite.sourceRectMin.x, 0.0f, 1e-6f);
+
+    sprite.residentAlbedoTextureId = 12;
+    CHECK(ayt::entity::presentLipSyncAttachment2D(
+        player, "mouth", 2.0f, false, &mouth, "mouths/A.png", 6, 8, socket, visual, sprite));
+    CHECK(sprite.residentAlbedoTextureId == 12u);
+    CHECK_FLOAT_EQ(visual.position.x, 4.0f, 1e-6f);
+    (void)player.advanceUs(100000);
+    CHECK_FALSE(ayt::entity::presentLipSyncAttachment2D(
+        player, "mouth", 2.0f, false, &mouth, "mouths/A.png", 6, 8, socket, visual, sprite));
+    CHECK_FALSE(sprite.visible);
 }
 
 TEST_SUITE_END

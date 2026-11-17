@@ -2030,3 +2030,9 @@ fixed step. Enabled Spatial sources can target receivers through 32-bit
 channels. Characters created by gameplay can submit movement through
 `EntityPhysicsBridge::setCharacterInputForEntity` after the bridge's pre-physics
 sync. The Editor exposes the settings under **Physics / Gravity / Advanced**.
+
+## Sprite 嘴型挂接
+
+`AYEntity/LipSyncPresenter2D.h` 提供 `presentLipSyncAttachment2D`。宿主采样 AY2D 口型轨，
+传入当前嘴型、解析后的纹理键、图片尺寸及角色命名挂点。函数更新已有挂点和嘴图子 Sprite，
+在缺少挂点或图片时隐藏嘴部。
