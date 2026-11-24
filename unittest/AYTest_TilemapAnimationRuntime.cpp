@@ -351,6 +351,11 @@ TEST_CASE(runtime_revision_changes_only_when_displayed_frame_changes)
     CHECK_TRUE(entry->revision == initial + 1u);
     rt.tick(*entry, 400'000);
     CHECK_TRUE(entry->revision == initial + 2u);
+    const ayt::resource::TileAnimationFrame replacement[] = {{42u, 100u}};
+    CHECK_TRUE(asset.setAnimationEntry(2u, replacement, 1u));
+    auto* refreshed = rt.ensure("revision", asset);
+    CHECK_TRUE(refreshed->revision > initial + 2u);
+    CHECK_TRUE(rt.resolve(*refreshed, 2u) == 42u);
     rt.clear();
 }
 

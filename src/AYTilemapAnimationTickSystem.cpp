@@ -16,6 +16,7 @@
 
 #include <AYResource/assetsDefs/ITilemap.h>
 #include <AYCore.h>
+#include <unordered_set>
 #include <AYResource/ResourceManager.h>
 
 namespace ayt::entity
@@ -27,6 +28,7 @@ void TilemapAnimationTickSystem::onUpdate(float /*dt*/)
     TilemapAnimationRuntime& runtime = TilemapAnimationRuntime::instance();
     World& world = World::instance();
 
+    std::unordered_set<std::string> visited;
     for (Entity* entity : world.query<Transform, TilemapComponent>()) {
         if (entity == nullptr) {
             continue;
@@ -36,23 +38,12 @@ void TilemapAnimationTickSystem::onUpdate(float /*dt*/)
             continue;
         }
 
-        // Warm path: the runtime already holds the table for this path —
-        // no resource load at all. Cold path: lazy-load (L-16 marker —
-        // failure => skip the entity, no exception; the render system
-        // logs the failure on early frames).
-        TilemapAnimationRuntimeEntry* entry = runtime.find(tm->tilemapPath);
-        if (entry == nullptr) {
-            auto tilemap = ayt::resource::ResourceManager::instance()
-                               .load<ayt::resource::ITilemap>(tm->tilemapPath);
-            if (!tilemap) {
-                continue;
-            }
-            entry = runtime.ensure(tm->tilemapPath, *tilemap);
-            if (entry == nullptr) {
-                continue;
-            }
-        }
-
+        if (!visited.insert(tm->tilemapPath).second) continue;
+        auto tilemap = ayt::resource::ResourceManager::instance()
+                           .load<ayt::resource::ITilemap>(tm->tilemapPath);
+        if (!tilemap) continue;
+        auto* entry = runtime.ensure(tm->tilemapPath, *tilemap);
+        if (!entry) continue;
         runtime.tick(*entry, nowUs);
     }
 }

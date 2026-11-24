@@ -43,18 +43,27 @@ TilemapAnimationRuntimeEntry* TilemapAnimationRuntime::ensure(
     const std::string& path, const ayt::resource::ITilemap& res)
 {
     auto it = _byPath.find(path);
-    if (it != _byPath.end()) {
-        return &it->second;
-    }
-
-    TilemapAnimationRuntimeEntry e;
     const UInt32 count = res.getAnimationCount();
+    const auto* sources = res.getAnimationEntries();
+    if (count && !sources) return nullptr;
+
+    if (it != _byPath.end() && it->second.sourceEntryCount == count) {
+        const auto& table = it->second.table;
+        const bool unchanged = !count || std::all_of(sources, sources + count, [&](const auto& source) {
+            if (source.sourceTileId >= table.size()) return false;
+            const auto& frames = table[source.sourceTileId];
+            return frames.size() == source.frameCount && (!source.frameCount || (source.frames
+                && std::equal(frames.begin(), frames.end(), source.frames, [](const auto& a, const auto& b) {
+                    return a.frameTileId == b.frameTileId && a.durationMs == b.durationMs;
+                })));
+        });
+        if (unchanged) return &it->second;
+    }
+    TilemapAnimationRuntimeEntry e;
+    e.sourceEntryCount = count;
+    if (it != _byPath.end()) e.revision = it->second.revision + 1;
     if (count > 0) {
-        const ayt::resource::TileAnimationEntry* entries =
-            res.getAnimationEntries();
-        if (entries == nullptr) {
-            return nullptr;  // corrupt resource state — treat as no table
-        }
+        const auto* entries = sources;
         // Size to maxSourceTileId + 1 (mirror of the AY2D convention:
         // the outer vector's extent IS the hot-path index bound).
         UInt32 maxId = 0;
@@ -85,7 +94,7 @@ TilemapAnimationRuntimeEntry* TilemapAnimationRuntime::ensure(
         }
     }
 
-    const auto emplaced = _byPath.emplace(path, std::move(e));
+    const auto emplaced = _byPath.insert_or_assign(path, std::move(e));
     return &emplaced.first->second;
 }
 

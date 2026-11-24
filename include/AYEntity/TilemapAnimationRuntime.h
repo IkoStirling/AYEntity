@@ -51,6 +51,7 @@ using TileAnimTable = std::vector<std::vector<TileAnimFrame>>;
 // for zero deltas, so two entities on one path ticked in the same frame
 // only advance once.
 struct TilemapAnimationRuntimeEntry {
+    uint32_t sourceEntryCount = 0;
     TileAnimTable table;                     // sparse by sourceTileId
     std::vector<uint32_t> currentFrameIdx;   // index into the inner vec
     std::vector<uint32_t> elapsedMs;         // ms into the current frame
@@ -73,10 +74,7 @@ class TilemapAnimationRuntime {
 public:
     static TilemapAnimationRuntime& instance();
 
-    // Returns the entry for `path`, building it from the resource's
-    // animation table if it does not exist yet. The table is copied once
-    // at ensure time; a reloaded resource with a changed table for the
-    // same path is not re-read (call clear() to drop the cache).
+    // Refreshes changed frame tables without resetting animation time for unchanged assets.
     TilemapAnimationRuntimeEntry* ensure(
         const std::string& path, const ayt::resource::ITilemap& res);
 
