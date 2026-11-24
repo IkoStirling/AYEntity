@@ -83,7 +83,9 @@ void Entity::setName(const char* name) {
     // then setName("B") doesn't leave a stale ("A" -> id) entry that
     // would make findEntity("A") return an entity whose _name is "B".
     if (_world && !_name.empty() && _name != name) {
-        _world->_entityNameMap.erase(_name);
+        const auto indexed = _world->_entityNameMap.find(_name);
+        if (indexed != _world->_entityNameMap.end() && indexed->second == _id)
+            _world->_entityNameMap.erase(indexed);
     }
     _name = name;
     if (_world && !_name.empty()) {
@@ -98,7 +100,9 @@ void Entity::onAttachToWorld(World* world, uint32_t id) {
 
 void Entity::onDetachFromWorld() {
     if (!_name.empty() && _world) {
-        _world->_entityNameMap.erase(_name);
+        const auto indexed = _world->_entityNameMap.find(_name);
+        if (indexed != _world->_entityNameMap.end() && indexed->second == _id)
+            _world->_entityNameMap.erase(indexed);
     }
     _world = nullptr;
     _id = INVALID_ID;

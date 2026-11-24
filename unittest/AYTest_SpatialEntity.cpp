@@ -20,6 +20,24 @@ struct Fixture {
 };
 }
 TEST_SUITE(SpatialEntityTests)
+TEST_CASE(deleting_owned_spatial_siblings_and_renaming_shared_names) {
+    Fixture f;
+    auto* owner=f.world.createDataEntity();
+    auto* first=f.world.createDataEntity();
+    auto* parent=f.world.createSpatialEntity();
+    auto* child=f.world.createSpatialEntity();
+    const auto childId=child->getId();
+    CHECK(first->setOwner(owner) && parent->setOwner(owner) && child->setOwner(owner));
+    CHECK(child->setSpatialParent(parent,ReparentMode::KeepLocal));
+    parent->transform()->scale={2,1,1};
+    child->transform()->rotation=ayt::math::FQuaternion::fromAxisAngle({0,0,1},.7f);
+    first->setName("shared"); child->setName("shared"); first->setName("first");
+    CHECK(f.world.findEntity("shared")==child);
+    CHECK(f.world.canDestroyEntity(owner));
+    f.world.destroyEntity(owner);
+    CHECK(!f.world.findEntity(childId));
+}
+
 TEST_CASE(explicit_kinds_have_intrinsic_pose_and_checked_conversion) {
     Fixture f;
     auto* data = f.world.createDataEntity();

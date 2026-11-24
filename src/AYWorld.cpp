@@ -215,15 +215,25 @@ void World::destroyEntity(Entity* e) {
 }
 
 void World::destroyEntityInternal(Entity* e) {
-    // Ownership cascades; spatial attachment alone detaches children preserving their world pose.
-    const auto owned = e->ownedEntities();
-    for (auto* child : owned) destroyEntityInternal(child);
-    const auto children = e->spatialChildren();
-    for (auto* child : children) {
-        std::string ignored;
-        if (!child->setSpatialParent(nullptr, ReparentMode::KeepWorld, &ignored))
-            throw std::logic_error(ignored);
+    std::vector<Entity*> removal;
+    const auto collect = [&](const auto& self, Entity* item) -> void {
+        for (auto* child : item->ownedEntities()) self(self, child);
+        removal.push_back(item);
+    };
+    collect(collect, e);
+    // Detach survivors before removing any ancestor that contributes to their world pose.
+    for (auto* item : removal) {
+        for (auto* child : item->spatialChildren()) {
+            if (std::find(removal.begin(), removal.end(), child) != removal.end()) continue;
+            std::string error;
+            if (!child->setSpatialParent(nullptr, ReparentMode::KeepWorld, &error))
+                throw std::logic_error(error);
+        }
     }
+    for (auto* item : removal) destroySingleEntity(item);
+}
+
+void World::destroySingleEntity(Entity* e) {
     uint32_t id = e->getId();
 
     // F7 — drop the entity's component storage entries BEFORE

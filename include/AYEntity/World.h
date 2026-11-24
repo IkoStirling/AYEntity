@@ -154,6 +154,7 @@ private:
 
     Entity* createEntityInternal();
     void destroyEntityInternal(Entity* e);
+    void destroySingleEntity(Entity* e);
     void updateLane(SystemLane lane, float timeValue);
     void beginSimulationStep();
 
