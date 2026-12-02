@@ -7,6 +7,7 @@
 #include <AYEntity/components/HealthComponent.h>
 #include <AYEntity/components/TransformComponent.h>
 #include <AYTest.h>
+#include <AYTestFixtures.h>
 #include <AYSerializer/SerializerCore.h>
 
 #include <filesystem>
@@ -275,6 +276,58 @@ TEST_CASE(scene_override_removal_survives_class_removing_the_same_component)
     fs::remove(sceneFile);
     fs::remove(classFile);
     fs::remove(root);
+}
+
+TEST_CASE(scene_load_uses_existing_actor_roots_for_backup_and_rollback)
+{
+    namespace fs = std::filesystem;
+    ayt::test::ScratchDirectory scratch("actor-cross-project");
+    const auto sourceRoot = scratch.path() / "ProjectA" / "Assets";
+    const auto targetRoot = scratch.path() / "ProjectB" / "Assets";
+    fs::create_directories(sourceRoot);
+    fs::create_directories(targetRoot);
+    auto& world = World::instance();
+    world.initialize();
+    registerEntityComponents();
+
+    auto* destination = world.createDataEntity();
+    destination->setName("Destination");
+    const auto next = (targetRoot / "New.scn").string();
+    CHECK(saveScene(world, next, ayt::serializer::Format::Json, targetRoot.string()));
+    const auto malformed = (targetRoot / "Broken.scn").string();
+    std::ofstream(malformed) << R"({"__schemaVersion":5,"entities":[{"kind":"invalid"}]})";
+    world.clearEntities();
+
+    ActorClassAsset asset;
+    asset.id = "Guard";
+    asset.components.push_back({"HealthComponent", R"({"currentHp":100,"maxHp":100})"});
+    std::string actorError;
+    CHECK(saveActorClassAsset((sourceRoot / "Guard.act").string(), asset, &actorError));
+    auto* actor = world.createEntity();
+    actor->setName("Guard");
+    CHECK(instantiateActorClass(*actor, asset, "Guard.act", sourceRoot.string(), &actorError));
+    auto* health = actor->getComponent<HealthComponent>();
+    CHECK(health != nullptr);
+    if (health) health->setHp(70);
+    const auto persistentId = actor->persistentId();
+
+    ayt::serializer::SerializeError loadError;
+    CHECK_FALSE(loadScene(world, malformed, &loadError, targetRoot.string()));
+    CHECK(loadError.message.find("invalid Entity kind") != std::string::npos);
+    CHECK(loadError.message.find("restoration failed") == std::string::npos);
+    actor = world.findEntityByPersistentId(persistentId);
+    CHECK(actor != nullptr);
+    if (actor) {
+        const auto* instance = actor->getComponent<ActorInstanceComponent>();
+        CHECK(instance && instance->assetsRoot == sourceRoot.string());
+        const auto* restoredHealth = actor->getComponent<HealthComponent>();
+        CHECK(restoredHealth && restoredHealth->getHp() == 70);
+    }
+
+    CHECK(loadScene(world, next, nullptr, targetRoot.string()));
+    CHECK(world.findEntity("Destination") != nullptr);
+    CHECK(world.findEntity("Guard") == nullptr);
+    world.shutdown();
 }
 
 TEST_CASE(actor_class_inherits_data_and_rejects_cycles)

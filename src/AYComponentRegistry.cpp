@@ -28,7 +28,8 @@ bool equivalent(
         && left.has == right.has
         && left.remove == right.remove
         && left.serialize == right.serialize
-        && left.deserialize == right.deserialize;
+        && left.deserialize == right.deserialize
+        && left.afterSceneDeserialize == right.afterSceneDeserialize;
 }
 
 } // namespace

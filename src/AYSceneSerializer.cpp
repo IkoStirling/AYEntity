@@ -164,10 +164,15 @@ void clearWorldEntities(World& world)
     world.clearEntities();
 }
 
+using ActorRootsByEntity = std::unordered_map<std::string, std::string>;
+
 bool writeSceneEnvelope(ayt::serializer::ISerializer& s, const World& world,
                         const std::string& scenePath,
-                        const std::string& actorAssetsRoot)
+                        const std::string& actorAssetsRoot,
+                        ActorRootsByEntity* backupActorRoots = nullptr)
 {
+    const std::string requestedRoot = actorAssetsRoot.empty()
+        ? assetsRootForScene(scenePath) : actorAssetsRoot;
     s.beginObject(nullptr);
     Int32 schemaVersion = static_cast<Int32>(kSceneSchemaVersion);
     s.field(kSceneSchemaVersionField, schemaVersion);
@@ -213,14 +218,18 @@ bool writeSceneEnvelope(ayt::serializer::ISerializer& s, const World& world,
             snapshot.instanceId = actor->instanceId;
             snapshot.propertyOverridesJson = actor->propertyOverridesJson;
             snapshot.classDefaultsJson = actor->classDefaultsJson;
-            snapshot.assetsRoot = actorAssetsRoot.empty()
-                ? assetsRootForScene(scenePath) : actorAssetsRoot;
+            const bool originalRootDiffers = backupActorRoots && !actor->assetsRoot.empty()
+                && actor->assetsRoot != requestedRoot;
+            snapshot.assetsRoot = originalRootDiffers ? actor->assetsRoot : requestedRoot;
             std::string error;
             if (snapshot.assetsRoot.empty()
                 || !captureActorOverrides(*entity, snapshot, &error)) {
                 std::fprintf(stderr, "[AYSceneSerializer] Actor save failed: %s\n",
                              error.empty() ? "Scene must be under Assets" : error.c_str());
                 return false;
+            }
+            if (originalRootDiffers) {
+                backupActorRoots->emplace(entity->persistentId(), snapshot.assetsRoot);
             }
             s.beginObject(nullptr);
             std::string typeName = "ActorInstanceComponent";
@@ -262,8 +271,11 @@ bool writeSceneEnvelope(ayt::serializer::ISerializer& s, const World& world,
 bool readSceneEnvelope(ayt::serializer::ISerializer& s, World& world,
                        const std::string& scenePath,
                        const std::string& actorAssetsRoot,
-                       ayt::serializer::SerializeError* outError)
+                       ayt::serializer::SerializeError* outError,
+                       const ActorRootsByEntity* backupActorRoots = nullptr)
 {
+    const std::string requestedRoot = actorAssetsRoot.empty()
+        ? assetsRootForScene(scenePath) : actorAssetsRoot;
     s.beginObject(nullptr);
 
     Int32 wireVersion = 0;
@@ -475,8 +487,11 @@ bool readSceneEnvelope(ayt::serializer::ISerializer& s, World& world,
                     *entity, typeName.c_str(), *component);
                 if (typeName == "ActorInstanceComponent") {
                     auto& actor = static_cast<ActorInstanceComponent&>(*component);
-                    actor.assetsRoot = actorAssetsRoot.empty()
-                        ? assetsRootForScene(scenePath) : actorAssetsRoot;
+                    actor.assetsRoot = requestedRoot;
+                    if (backupActorRoots) {
+                        const auto root = backupActorRoots->find(entity->persistentId());
+                        if (root != backupActorRoots->end()) actor.assetsRoot = root->second;
+                    }
                     std::string actorError;
                     if (!expandActorInstance(*entity, actor, &actorError)) {
                         s.reportError(ayt::serializer::SerializeError::Code::InvalidInput,
@@ -608,8 +623,9 @@ bool loadScene(World& world, const std::string& path,
 
     // Keep a restorable in-memory snapshot before changing the live World.
     // Malformed or missing Actor dependencies must not leave a half-loaded Scene.
+    ActorRootsByEntity backupActorRoots;
     auto backup = ayt::serializer::createSerializer(ayt::serializer::Format::Json, true);
-    if (!backup || !writeSceneEnvelope(*backup, world, path, actorAssetsRoot)) {
+    if (!backup || !writeSceneEnvelope(*backup, world, path, actorAssetsRoot, &backupActorRoots)) {
         if (outError) {
             outError->code = ayt::serializer::SerializeError::Code::InvalidInput;
             outError->message = "failed to snapshot current scene before load";
@@ -634,7 +650,7 @@ bool loadScene(World& world, const std::string& path,
     auto restore = ayt::serializer::createSerializer(ayt::serializer::Format::Json);
     if (restore) restore->deserialize(snapshot);
     if (!restore || !restore->lastError().ok()
-        || !readSceneEnvelope(*restore, world, path, actorAssetsRoot, nullptr)) {
+        || !readSceneEnvelope(*restore, world, path, actorAssetsRoot, nullptr, &backupActorRoots)) {
         if (outError) outError->message += "; previous scene restoration failed";
     }
     return false;

@@ -39,6 +39,8 @@ namespace ayt::entity
 // =============================================================================
 template<typename... Components>
 class Query {
+    static constexpr size_t kEnd = static_cast<size_t>(-1);
+
 public:
     class Iterator {
     public:
@@ -62,25 +64,32 @@ public:
 
     private:
         void advanceToMatch() {
-            if (_query == nullptr || _query->_candidateIds == nullptr) return;
+            if (_index == kEnd) return;
+            if (_query == nullptr || _query->_candidateIds == nullptr) {
+                _index = kEnd;
+                return;
+            }
             while (_index < _query->_candidateIds->size()
                    && !_query->matches((*_query->_candidateIds)[_index])) {
                 ++_index;
             }
+            if (_index == _query->_candidateIds->size()) _index = kEnd;
         }
 
         size_t _index = 0;
         Query* _query = nullptr;
     };
 
-    explicit Query(World* w) : _world(w) { initialize(); }
+    explicit Query(World* w) : _world(w) {}
     Query() = default;
 
+    /// Resolve the current component storages for each traversal.
     Iterator begin() {
+        initialize();
         return Iterator(0, this);
     }
     Iterator end() {
-        return Iterator(_candidateIds != nullptr ? _candidateIds->size() : 0, this);
+        return Iterator(kEnd, this);
     }
 
 private:
@@ -89,8 +98,9 @@ private:
     void initialize() {
         if (_world == nullptr) return;
 
+        _candidateIds = nullptr;
         size_t storageIndex = 0;
-        size_t smallestSize = static_cast<size_t>(-1);
+        size_t smallestSize = kEnd;
         bool allStoragesPresent = true;
         auto addStorage = [&](auto* storage) {
             _storages[storageIndex++] = storage;

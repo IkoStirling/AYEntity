@@ -1,5 +1,18 @@
 # AYEntity
 
+## 组件登记、查询和角色状态
+
+重复登记组件时，名称、行为和场景读回钩子均须相同。保存在系统中的
+`World::query<T>()` 在每次开始遍历时解析当前存储，可以看到先前遍历
+结束后创建的组件。遍历期间应推迟结构修改。
+
+`HealthComponent` 在最大生命值下降时立即限制当前值。修改方法在实际
+改变生命值后调用 `onHpChanged`，正值变为零时接着调用 `onDeath`。
+
+场景切换失败时，旧场景的 Actor 实例按各自原资源根恢复，即使目标场景
+位于另一个项目。回归见 `ComponentRegistryTest.cpp` 和
+`AYTest_ActorClass.cpp`。
+
 ## Generic 3D world interaction
 
 `WorldInteraction3D` turns a game-provided actor view into a current physics

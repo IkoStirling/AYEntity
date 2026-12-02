@@ -6,6 +6,7 @@
 #include <AYTest.h>
 
 #include <cstring>
+#include <limits>
 
 namespace ayt::entity::test
 {
@@ -107,6 +108,25 @@ TEST_CASE(registration_is_explicit_idempotent_and_sealable)
     CHECK(afterSeal.code() == ComponentRegistryError::Sealed);
 }
 
+TEST_CASE(component_registration_compares_scene_deserialization_hooks)
+{
+    ComponentRegistry registry;
+    auto descriptor = detail::makeComponentDescriptor<RegistryProbeComponent>(
+        "test.RegistryProbe", "Registry Probe", "Tests");
+    const auto firstHook = +[](Entity& e, IComponent&) { e.setName("first"); };
+    const auto secondHook = +[](Entity& e, IComponent&) { e.setName("second"); };
+    descriptor.afterSceneDeserialize = firstHook;
+    CHECK(registry.registerComponent(descriptor).succeeded());
+    CHECK(registry.registerComponent(descriptor).succeeded());
+    descriptor.afterSceneDeserialize = secondHook;
+    CHECK(registry.registerComponent(descriptor).code() ==
+          ComponentRegistryError::ConflictingRegistration);
+    registry.seal();
+    CHECK(registry.registerComponent(descriptor).code() ==
+          ComponentRegistryError::ConflictingRegistration);
+    CHECK(registry.find<RegistryProbeComponent>()->afterSceneDeserialize == firstHook);
+}
+
 TEST_CASE(typed_add_checks_registration_only_when_creating_storage)
 {
     ComponentRegistry& registry = ComponentRegistry::instance();
@@ -142,6 +162,77 @@ TEST_CASE(factory_uses_registry_canonical_name)
     CHECK_NOT_NULL(registeredName);
     CHECK(std::strcmp(registeredName, "HealthComponent") == 0);
     CHECK_TRUE(ComponentFactory::isSceneSerializable(registeredName));
+}
+
+TEST_CASE(health_clamps_maximum_and_notifies_actual_transitions)
+{
+    HealthComponent health;
+    health.setHp(80);
+    std::vector<std::pair<Int32,Int32>> changes;
+    size_t deaths = 0;
+    health.onHpChanged = [&](HealthComponent* component, Int32 oldHp, Int32 newHp) {
+        CHECK(component == &health && component->getHp() == newHp);
+        changes.emplace_back(oldHp, newHp);
+    };
+    health.onDeath = [&](HealthComponent* component) {
+        CHECK(component == &health && component->isDead());
+        CHECK(!changes.empty() && changes.back().second == 0);
+        ++deaths;
+    };
+
+    health.setMaxHp(50);
+    CHECK(health.getHp() == 50);
+    CHECK_FLOAT_EQ(health.getHpPercent(), 1.0f, 1e-6f);
+    health.heal(5);
+    CHECK(health.getHp() == 50);
+    health.damage(20);
+    health.heal(10);
+    health.damage(50);
+    health.kill();
+    CHECK(deaths == 1);
+    health.restore();
+    health.kill();
+    CHECK(deaths == 2);
+    const std::vector<std::pair<Int32,Int32>> expected{
+        {80,50}, {50,30}, {30,40}, {40,0}, {0,50}, {50,0}};
+    CHECK(changes == expected);
+
+    HealthComponent large;
+    const auto largest = std::numeric_limits<Int32>::max();
+    large.setMaxHp(largest);
+    large.healPercent(1.0f);
+    CHECK(large.getHp() == largest);
+    large.heal(largest);
+    CHECK(large.getHp() == largest);
+    large.damagePercent(1.0f);
+    CHECK(large.getHp() == 0);
+}
+
+TEST_CASE(reusable_entity_query_observes_late_component_storage)
+{
+    auto& world = World::processWorld();
+    CHECK(world.initialize());
+    auto reusable = world.query<HealthComponent>();
+    const auto count = [&]() {
+        int total = 0;
+        for (const auto* entity : reusable) {
+            if (entity) ++total;
+        }
+        return total;
+    };
+    CHECK(count() == 0);
+    const auto end = reusable.end();
+    CHECK(world.createDataEntity()->addComponent<HealthComponent>() != nullptr);
+    CHECK(reusable.begin() != end);
+    CHECK(count() == 1);
+    CHECK(world.createDataEntity()->addComponent<HealthComponent>() != nullptr);
+    CHECK(count() == 2);
+    world.shutdown();
+    CHECK(world.initialize());
+    CHECK(count() == 0);
+    CHECK(world.createDataEntity()->addComponent<HealthComponent>() != nullptr);
+    CHECK(count() == 1);
+    world.shutdown();
 }
 
 TEST_CASE(multiple_instances_keep_distinct_identity_and_one_query_membership)

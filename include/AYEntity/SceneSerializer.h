@@ -43,6 +43,7 @@ bool saveScene(const World& world, const std::string& path,
                const std::string& actorAssetsRoot = {});
 /// Read explicit components before running their post-deserialization hooks,
 /// so dependency synthesis does not depend on the component order in the file.
+/// A failed load restores each previously loaded Actor from its original asset root.
 bool loadScene(World& world, const std::string& path,
                ayt::serializer::SerializeError* outError = nullptr,
                const std::string& actorAssetsRoot = {});
