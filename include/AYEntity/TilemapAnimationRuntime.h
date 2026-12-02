@@ -63,6 +63,8 @@ struct TilemapAnimationRuntimeEntry {
     // Monotonic visible-frame revision. Chunk meshes cache this value and only
     // rebuild when an animated source tile actually resolves to another id.
     uint64_t revision = 1;
+    // Changes only when ensure() replaces a path's animation definitions.
+    uint64_t definitionRevision = 0;
     int64_t lastTickUs    = 0;
     uint16_t subMillisecondUs = 0;
     bool    hasBeenTicked = false;
@@ -107,6 +109,7 @@ private:
     TilemapAnimationRuntime() = default;
 
     std::unordered_map<std::string, TilemapAnimationRuntimeEntry> _byPath;
+    uint64_t _lastDefinitionRevision = 0;
 };
 
 } // namespace ayt::entity

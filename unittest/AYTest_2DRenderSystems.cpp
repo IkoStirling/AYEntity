@@ -713,9 +713,11 @@ TEST_CASE(cm3_sprite_render_sorted_and_culled)
     cam->isPrimary      = true;
 
     // A: on-screen (origin), layer 0 / key 5.
+    CHECK(World::instance().connectedSpaces().addRegion(15u));
     Entity* a = World::instance().createEntity();
     a->setName("spriteA");
     CHECK_NOT_NULL(a->addComponent<Transform>());
+    CHECK(a->setSpaceRegion(15u));
     SpriteComponent* sa = a->addComponent<SpriteComponent>();
     sa->texturePath = texPath;
     sa->samplingQuality = 2; // nearest-texel Sprite path
@@ -726,6 +728,7 @@ TEST_CASE(cm3_sprite_render_sorted_and_culled)
     c->setName("spriteC");
     Transform* tc = c->addComponent<Transform>();
     CHECK_NOT_NULL(tc);
+    CHECK(c->setSpaceRegion(15u));
     tc->applySimulationPose(
         {1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f});
     tc->applySimulationPose(
@@ -750,6 +753,10 @@ TEST_CASE(cm3_sprite_render_sorted_and_culled)
     system.buildRenderScene(scene);
 
     CHECK_INT_EQ(static_cast<int>(scene.items().size()), 2);
+    if (scene.items().size() == 2) {
+        CHECK_INT_EQ(scene.items()[0].spaceRegionId, 15u);
+        CHECK_INT_EQ(scene.items()[1].spaceRegionId, 15u);
+    }
 
     // Ascending packedSortKey: A (layer 0) before C (layer 1).
     const uint32_t first  = scene.items()[0].payload->packedSortKey;

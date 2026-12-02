@@ -12,6 +12,7 @@
 #include "AYEntity/components/TransformComponent.h"
 #include "AYRenderer/RendererSubSystem.h"
 #include "AYRenderer/TilemapShaderSources.h"
+#include <AYGameLoop.h>
 
 #include <AYMath/MathTransform.h>
 #include <AYResource/ResourceManager.h>
@@ -42,9 +43,9 @@ uint32_t clampSamplingQuality(int32_t value) noexcept
     return value >= 0 && value <= 3 ? static_cast<uint32_t>(value) : 1u;
 }
 
-std::string legacyChunkKey(uint32_t x, uint32_t y)
+std::string legacyChunkKey(uint32_t layer, uint32_t x, uint32_t y)
 {
-    return "legacy/" + std::to_string(x) + "/" + std::to_string(y);
+    return "legacy/" + std::to_string(layer) + "/" + std::to_string(x) + "/" + std::to_string(y);
 }
 
 std::string v3ChunkKey(uint32_t layer, uint32_t x, uint32_t y,
@@ -224,6 +225,10 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
         ? detail::cameraVisibility2D(scene,haveHostCamera ? &hostCamera : nullptr) : (rss->cameraViewports().empty()
             ? TilemapVisibilityRuntime::instance().current() : TilemapCameraVisibility{});
     World& world = World::instance();
+    const float interpolationAlpha =
+        ayt::game::GameLoop::instance().getInterpolationFactor();
+    auto& resourceManager = ayt::resource::ResourceManager::instance();
+    std::unordered_map<std::string, std::shared_ptr<ayt::resource::ITilemap>> tilemapsThisFrame;
     for (Entity* entity : world.query<Transform, TilemapComponent>()) {
         if (entity == nullptr) continue;
         Transform* transform = entity->getComponent<Transform>();
@@ -236,8 +241,8 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
             renderDomainOf(*component);
         const bool worldLit =
             renderDomain == ayt::render::RenderDomain2D::WorldLit;
-        const ayt::math::Float4x4 worldMatrix =
-            entity->worldMatrix();
+        const auto worldMatrix = entity->worldMatrix(interpolationAlpha);
+        const auto region = entity->effectiveSpaceRegion();
         const uint32_t layer = static_cast<uint32_t>(component->layer) & 0x1Fu;
         if (!worldLit && visibility.valid
             && (visibility.layerMask & (1u << layer)) == 0u) {
@@ -248,18 +253,29 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
         const uint32_t chunkRows = clampChunkDimension(component->chunkRows);
         CachedTilemapResources& resources =
             _cache[cacheKey(*component, chunkCols, chunkRows)];
-        if (!resources.tilemap) {
+        const auto [sample, firstUse] = tilemapsThisFrame.try_emplace(component->tilemapPath);
+        if (firstUse) {
             const std::string tilemapPath =
                 ayt::resource::resolveAssetPath({}, component->tilemapPath);
-            resources.tilemap = ayt::resource::ResourceManager::instance()
-                .load<ayt::resource::ITilemap>(tilemapPath);
-            if (!resources.tilemap && _frameIndex <= 5u) {
-                std::fprintf(stderr,
-                             "[TilemapRenderSystem] load<ITilemap> failed: '%s'\n",
+            sample->second = resourceManager.load<ayt::resource::ITilemap>(tilemapPath);
+        }
+        if (sample->second && resources.tilemap != sample->second) {
+            for (auto& [key, chunk] : resources.chunks) {
+                (void)key;
+                if (chunk.mesh.isValid()) renderer.destroyMesh(chunk.mesh);
+            }
+            resources.chunks.clear();
+            resources.authoredChunks.clear();
+            resources.authoredAtlases.clear();
+            resources.tilemap = sample->second;
+        }
+        if (!resources.tilemap) {
+            if (_frameIndex <= 5u) {
+                std::fprintf(stderr, "[TilemapRenderSystem] load<ITilemap> failed: '%s'\n",
                              component->tilemapPath.c_str());
             }
+            continue;
         }
-        if (!resources.tilemap) continue;
 
         const bool hasAuthoredVisuals = resources.tilemap->getAtlasCount() > 0u
             && resources.tilemap->getVisualCount() > 0u;
@@ -398,9 +414,10 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
         const uint32_t margin = component->prefetchMarginChunks > 0
             ? static_cast<uint32_t>(component->prefetchMarginChunks) : 0u;
         const TilemapChunkRect range = visibleTilemapChunks(
-            cull, transform->position.x, transform->position.y,
-            cols, rows, tileW * transform->scale.x,
-            tileH * transform->scale.y, chunkCols, chunkRows, margin);
+            cull, worldMatrix(0, 3), worldMatrix(1, 3), cols, rows,
+            cull ? tileW * transform->scale.x : tileW,
+            cull ? tileH * transform->scale.y : tileH,
+            chunkCols, chunkRows, margin);
         if (range.empty()) continue;
 
         TilemapAnimationRuntimeEntry* animation =
@@ -471,8 +488,10 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
                             v3GroupKey(sourceLayer, chunkX, chunkY);
                         CachedAuthoredChunk& group =
                             resources.authoredChunks[groupKey];
+                        const uint64_t definitionRevision =
+                            animation ? animation->definitionRevision : 0;
                         bool rebuild = !group.ready
-                            || group.animationRuntimePresent != (animation != nullptr)
+                            || group.animationDefinitionRevision != definitionRevision
                             || animationDependenciesChanged(
                                 group.animationTiles, animation);
                         if (!rebuild) {
@@ -561,7 +580,7 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
                             group.animationTiles = animationDependencies(
                                 *resources.tilemap, sourceLayer,
                                 beginCol, beginRow, endCol, endRow, animation);
-                            group.animationRuntimePresent = animation != nullptr;
+                            group.animationDefinitionRevision = definitionRevision;
                             group.ready = ready;
                         }
                         group.lastUsedFrame = _frameIndex;
@@ -585,7 +604,13 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
                             ChunkDraw draw;
                             draw.payload.sourceRectMin = {0.0f, 0.0f};
                             draw.payload.sourceRectMax = {1.0f, 1.0f};
-                            draw.payload.tintRGBA = unpackRgba(batch.tintRgba);
+                            const auto tint = unpackRgba(batch.tintRgba);
+                            const float strength = tint.w;
+                            draw.payload.tintRGBA = {
+                                1.f + (tint.x - 1.f) * strength,
+                                1.f + (tint.y - 1.f) * strength,
+                                1.f + (tint.z - 1.f) * strength,
+                                1.f};
                             draw.payload.atlasTexelSize = {
                                 batch.atlasWidth > 0u
                                     ? 1.0f / static_cast<float>(batch.atlasWidth) : 0.0f,
@@ -601,6 +626,7 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
                             draw.item.mesh = mesh->second.mesh;
                             draw.item.material = batchMaterial;
                             draw.item.world = worldMatrix;
+                            draw.item.spaceRegionId = region;
                             draw.item.shadowFlags = worldLit
                                 ? ayt::render::makeShadowFlags(
                                     component->castShadow, /*receive=*/true)
@@ -609,50 +635,55 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
                         }
                     }
                 } else {
-                    const std::string key = legacyChunkKey(chunkX, chunkY);
-                    CachedChunkMesh& cached = resources.chunks[key];
-                    if (!cached.mesh.isValid()
-                        || cached.animationRevision != animationRevision) {
-                        if (cached.mesh.isValid()) renderer.destroyMesh(cached.mesh);
-                        TilemapChunkGeometry geometry = buildTilemapChunkGeometry(
-                            *resources.tilemap, beginCol, beginRow, endCol, endRow,
-                            atlasGrid, resolved);
-                        _lastStats.cellsVisited += geometry.cells;
-                        if (!geometry.vertices.empty() && !geometry.indices.empty()) {
-                            cached.mesh = renderer.createMesh(
-                                geometry.vertices.data(),
-                                static_cast<uint32_t>(geometry.vertices.size()),
-                                ayt::render::VertexLayoutDesc::position3TexCoord2(),
-                                geometry.indices.data(),
-                                static_cast<uint32_t>(geometry.indices.size()));
+                    for (uint32_t sourceLayer = 0;
+                         sourceLayer < resources.tilemap->getLayerCount(); ++sourceLayer) {
+                        if (!resources.tilemap->isLayerVisible(sourceLayer)) continue;
+                        const std::string key = legacyChunkKey(sourceLayer, chunkX, chunkY);
+                        CachedChunkMesh& cached = resources.chunks[key];
+                        if (!cached.mesh.isValid()
+                            || cached.animationRevision != animationRevision) {
+                            if (cached.mesh.isValid()) renderer.destroyMesh(cached.mesh);
+                            TilemapChunkGeometry geometry = buildTilemapChunkGeometry(
+                                *resources.tilemap, beginCol, beginRow, endCol, endRow,
+                                atlasGrid, resolved, sourceLayer);
+                            _lastStats.cellsVisited += geometry.cells;
+                            if (!geometry.vertices.empty() && !geometry.indices.empty()) {
+                                cached.mesh = renderer.createMesh(
+                                    geometry.vertices.data(),
+                                    static_cast<uint32_t>(geometry.vertices.size()),
+                                    ayt::render::VertexLayoutDesc::position3TexCoord2(),
+                                    geometry.indices.data(),
+                                    static_cast<uint32_t>(geometry.indices.size()));
+                            }
+                            cached.animationRevision = animationRevision;
+                            ++_lastStats.chunkMeshesBuilt;
                         }
-                        cached.animationRevision = animationRevision;
-                        ++_lastStats.chunkMeshesBuilt;
-                    }
-                    cached.lastUsedFrame = _frameIndex;
-                    if (cached.mesh.isValid()) {
-                        ChunkDraw draw;
-                        draw.payload.sourceRectMin = {0.0f, 0.0f};
-                        draw.payload.sourceRectMax = {1.0f, 1.0f};
-                        draw.payload.tintRGBA = {1.0f, 1.0f, 1.0f, 1.0f};
-                        draw.payload.atlasTexelSize = {
-                            atlasWidth > 0.0f ? 1.0f / atlasWidth : 0.0f,
-                            atlasHeight > 0.0f ? 1.0f / atlasHeight : 0.0f};
-                        draw.payload.packedSortKey = drawSortKey(
-                            component->layer, component->sortingKey);
-                        draw.payload.renderDomain = renderDomain;
-                        draw.payload.uvMapping =
-                            ayt::render::UvMapping2D::BakedAtlas;
-                        draw.payload.samplingQuality =
-                            static_cast<ayt::render::TilemapSamplingQuality>(quality);
-                        draw.item.mesh = cached.mesh;
-                        draw.item.material = legacyMaterial;
-                        draw.item.world = worldMatrix;
-                        draw.item.shadowFlags = worldLit
-                            ? ayt::render::makeShadowFlags(
-                                component->castShadow, /*receive=*/true)
-                            : ayt::render::ShadowFlags::None;
-                        draws.push_back(draw);
+                        cached.lastUsedFrame = _frameIndex;
+                        if (cached.mesh.isValid()) {
+                            ChunkDraw draw;
+                            draw.payload.sourceRectMin = {0.0f, 0.0f};
+                            draw.payload.sourceRectMax = {1.0f, 1.0f};
+                            draw.payload.tintRGBA = {1.0f, 1.0f, 1.0f, 1.0f};
+                            draw.payload.atlasTexelSize = {
+                                atlasWidth > 0.0f ? 1.0f / atlasWidth : 0.0f,
+                                atlasHeight > 0.0f ? 1.0f / atlasHeight : 0.0f};
+                            draw.payload.packedSortKey = drawSortKey(
+                                component->layer, component->sortingKey + static_cast<int32_t>(sourceLayer));
+                            draw.payload.renderDomain = renderDomain;
+                            draw.payload.uvMapping =
+                                ayt::render::UvMapping2D::BakedAtlas;
+                            draw.payload.samplingQuality =
+                                static_cast<ayt::render::TilemapSamplingQuality>(quality);
+                            draw.item.mesh = cached.mesh;
+                            draw.item.material = legacyMaterial;
+                            draw.item.world = worldMatrix;
+                            draw.item.spaceRegionId = region;
+                            draw.item.shadowFlags = worldLit
+                                ? ayt::render::makeShadowFlags(
+                                    component->castShadow, /*receive=*/true)
+                                : ayt::render::ShadowFlags::None;
+                            draws.push_back(draw);
+                        }
                     }
                 }
 
@@ -708,6 +739,7 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
                         draw.item.mesh = cached.mesh;
                         draw.item.material = resources.shadowMaterial;
                         draw.item.world = worldMatrix;
+                        draw.item.spaceRegionId = region;
                         draw.item.shadowFlags = ayt::render::ShadowFlags::None;
                         draws.push_back(draw);
                     }

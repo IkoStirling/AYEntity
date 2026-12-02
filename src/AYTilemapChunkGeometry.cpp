@@ -20,27 +20,6 @@ uint32_t ceilDiv(uint32_t value, uint32_t divisor) noexcept
     return divisor == 0u ? 0u : (value + divisor - 1u) / divisor;
 }
 
-uint32_t tileIdAt(const ayt::resource::ITilemap& map,
-                  uint32_t col, uint32_t row) noexcept
-{
-    const uint32_t cols = map.getCols();
-    if (cols == 0u || col >= cols || row >= map.getRows()) {
-        return map.getDefaultTileId();
-    }
-    const uint64_t index64 = static_cast<uint64_t>(row) * cols + col;
-    if (index64 >= map.getTileIdCount()) {
-        return map.getDefaultTileId();
-    }
-    const uint32_t index = static_cast<uint32_t>(index64);
-    if (map.getPackMode() == ayt::resource::TilemapPackMode::Narrow16) {
-        const uint16_t* ids = map.getTileIds16();
-        return ids == nullptr ? map.getDefaultTileId()
-                              : static_cast<uint32_t>(ids[index]);
-    }
-    const uint32_t* ids = map.getTileIds32();
-    return ids == nullptr ? map.getDefaultTileId() : ids[index];
-}
-
 uint32_t tileIdAtLayer(const ayt::resource::ITilemap& map,
                        uint32_t layerIndex,
                        uint32_t col, uint32_t row) noexcept
@@ -67,7 +46,7 @@ void appendQuad(TilemapChunkGeometry& out,
                 float x0, float y0, float x1, float y1,
                 float u0, float v0, float u1, float v1)
 {
-    if (out.vertices.size() > 65531u) return;
+    if (out.vertices.size() > std::numeric_limits<uint16_t>::max() - 3u) return;
     const uint16_t base = static_cast<uint16_t>(out.vertices.size());
     out.vertices.push_back({x0, y0, 0.0f, u0, v1});
     out.vertices.push_back({x1, y0, 0.0f, u1, v1});
@@ -210,9 +189,11 @@ TilemapChunkGeometry buildTilemapChunkGeometry(
     uint32_t beginCol, uint32_t beginRow,
     uint32_t endCol, uint32_t endRow,
     const AtlasGridDesc& atlas,
-    const std::vector<uint32_t>* resolvedTileIds)
+    const std::vector<uint32_t>* resolvedTileIds,
+    uint32_t layerIndex)
 {
     TilemapChunkGeometry out;
+    if (layerIndex >= map.getLayerCount() || !map.isLayerVisible(layerIndex)) return out;
     beginCol = std::min(beginCol, map.getCols());
     beginRow = std::min(beginRow, map.getRows());
     endCol = std::min(std::max(endCol, beginCol), map.getCols());
@@ -232,7 +213,7 @@ TilemapChunkGeometry buildTilemapChunkGeometry(
 
     for (uint32_t row = beginRow; row < endRow; ++row) {
         for (uint32_t col = beginCol; col < endCol; ++col) {
-            uint32_t tileId = tileIdAt(map, col, row);
+            uint32_t tileId = tileIdAtLayer(map, layerIndex, col, row);
             if (resolvedTileIds != nullptr && tileId < resolvedTileIds->size()) {
                 tileId = (*resolvedTileIds)[tileId];
             }

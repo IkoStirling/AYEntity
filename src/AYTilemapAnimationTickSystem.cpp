@@ -15,6 +15,7 @@
 #include "AYEntity/components/TransformComponent.h"
 
 #include <AYResource/assetsDefs/ITilemap.h>
+#include <AYResource/AssetPath.h>
 #include <AYCore.h>
 #include <unordered_set>
 #include <AYResource/ResourceManager.h>
@@ -39,8 +40,9 @@ void TilemapAnimationTickSystem::onUpdate(float /*dt*/)
         }
 
         if (!visited.insert(tm->tilemapPath).second) continue;
+        const auto assetPath = ayt::resource::resolveAssetPath({}, tm->tilemapPath);
         auto tilemap = ayt::resource::ResourceManager::instance()
-                           .load<ayt::resource::ITilemap>(tm->tilemapPath);
+                           .load<ayt::resource::ITilemap>(assetPath);
         if (!tilemap) continue;
         auto* entry = runtime.ensure(tm->tilemapPath, *tilemap);
         if (!entry) continue;

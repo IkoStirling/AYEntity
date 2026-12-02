@@ -3699,3 +3699,11 @@ Sprite samplingQuality=2 maps to the existing WorldLit payload Nearest value;
 0/1 retain Linear (Retro AA remains SceneOverlay-only). The renderer obtains
 inverse dimensions from the bound live albedo in both GBuffer and shadow
 cutout stages, so Entity does not duplicate GPU texture size/lifetime state.
+
+Tilemap animation resolves relative atlas textures through the tilemap's asset
+mount and tracks definitions independently from tile occupancy and atlas-grid
+geometry. Each cached chunk rebuilds when a tile first enters an animation or an
+atlas texture changes. Extra layers on external grid tilemaps use the same
+visibility, animation and tint rules as the base layer. Point-sampled tilemaps
+and sprites preserve the authored UV bounds. WorldLit tilemap shadows preserve
+mirrored cell order, and their 16-bit batches can address vertex 65535.

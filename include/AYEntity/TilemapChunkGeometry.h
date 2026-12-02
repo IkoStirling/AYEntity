@@ -68,12 +68,14 @@ struct TilemapChunkBatch {
 // Builds one indexed quad mesh for a half-open cell chunk. Atlas V is baked in
 // renderer sampling orientation (bottom vertices use vMax), so the chunk shader
 // samples uvOut directly. `resolvedTileIds` is an optional animation snapshot.
+// A hidden or missing source layer produces no geometry.
 [[nodiscard]] TilemapChunkGeometry buildTilemapChunkGeometry(
     const ayt::resource::ITilemap& map,
     uint32_t beginCol, uint32_t beginRow,
     uint32_t endCol, uint32_t endRow,
     const AtlasGridDesc& atlas,
-    const std::vector<uint32_t>* resolvedTileIds = nullptr);
+    const std::vector<uint32_t>* resolvedTileIds = nullptr,
+    uint32_t layerIndex = 0u);
 
 // v3 exact-atlas path. A chunk is split only when texture or tint changes;
 // each output batch contains UVs from the authored pixel source rectangle.

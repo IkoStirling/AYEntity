@@ -4,8 +4,8 @@
 // One indexed mesh and DrawItem are emitted per visible chunk; static meshes
 // remain resident under a component-configured LRU cap.
 //
-// Lazy-load contract (L-16): tile data is loaded on first use via
-// AYResourceManager::load<IAYTilemap>(tilemapPath); load failure
+// Tiles are loaded and refreshed through the ResourceManager resident cache.
+// Load failure for a previously unseen map
 // produces a skip (entity invisible) with a startup-only stderr log —
 // never an exception. Overlay GPU assets (texture + sampling material) are
 // cached by tilemap configuration. WorldLit materials use a separate
@@ -79,7 +79,7 @@ private:
         std::vector<std::pair<uint32_t, uint32_t>> animationTiles;
         std::vector<CachedAuthoredBatch> batches;
         uint64_t lastUsedFrame = 0;
-        bool animationRuntimePresent = false;
+        uint64_t animationDefinitionRevision = 0;
         bool ready = false;
     };
 

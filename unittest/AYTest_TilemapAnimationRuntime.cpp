@@ -28,6 +28,7 @@
 #include <AYEntity/2DUvMath.h>
 #include <AYRenderer/RendererSubSystem.h>
 #include <AYGameLoop/SubSystemRegistry.h>
+#include <AYGameLoop.h>
 #include <AYEntity/TilemapAnimationRuntime.h>
 #include <AYEntity/TilemapAnimationTickSystem.h>
 #include <AYEntity/TilemapRenderSystem.h>
@@ -39,6 +40,7 @@
 #include <AYResource/assetsImpl/TilemapAsset.h>
 
 #include <AYResource/ResourceManager.h>
+#include <AYResource/AssetPath.h>
 #include <AYTest.h>
 
 #include <AYIO/File.h>
@@ -49,6 +51,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <string>
 #include <sys/stat.h>
@@ -514,6 +517,181 @@ TEST_CASE(cm5_tick_system_shares_entry_per_path)
 }
 
 // ─── #6 — sticky-Noop render closed loop: payload flips frames. ────
+TEST_CASE(tilemap_animation_resolves_a_mounted_relative_asset)
+{
+    std::string texPath, mapPath;
+    CHECK(bakeAnimatedAssets(texPath, mapPath));
+    const auto map = std::filesystem::absolute(mapPath);
+    const auto previousRoots = ayt::resource::assetRoots();
+    ayt::resource::setAssetRoot(map.parent_path().string());
+    auto& world = World::instance();
+    world.shutdown();
+    CHECK(world.initialize());
+    auto* entity = world.createSpatialEntity();
+    auto* component = entity->addComponent<TilemapComponent>();
+    component->tilemapPath = map.filename().string();
+    component->atlasTexturePath = texPath;
+    auto& runtime = TilemapAnimationRuntime::instance();
+    runtime.clear();
+
+    ayt::entity::TilemapAnimationTickSystem{}.onUpdate(0);
+    auto* entry = runtime.find(component->tilemapPath);
+    CHECK(entry != nullptr);
+    if (entry) CHECK_INT_EQ(TilemapAnimationRuntime::resolve(*entry, 2u), 10u);
+
+    runtime.clear();
+    world.shutdown();
+    ayt::resource::setAssetRoots(previousRoots);
+    std::remove(texPath.c_str());
+    std::remove(mapPath.c_str());
+}
+
+TEST_CASE(authored_tilemap_observes_new_animations_tint_strength_and_reload)
+{
+    if (!shadercAvailable()) SKIP_TEST("shaderc unavailable");
+    std::string texPath, ignored;
+    CHECK(bakeAnimatedAssets(texPath, ignored));
+    const std::string mapPath = tempPath("tilemap-authored-reload.aytilemap");
+    constexpr uint32_t source = 2u, animated = 4u, replacement = 5u;
+    const auto makeMap = [&](uint32_t tileId) {
+        ayt::resource::TilemapAsset map;
+        map.create(1u, 1u, 16u, 16u,
+            ayt::resource::TilemapPackMode::Narrow16, tileId, nullptr, 0u);
+        CHECK(map.addAtlasSource(1u, texPath, 8u, 8u));
+        CHECK(map.addTileVisual({source, 1u, 0u, 0u, 4u, 4u, 0xff000000u}));
+        CHECK(map.addTileVisual({animated, 1u, 4u, 0u, 4u, 4u, 0xff000080u}));
+        CHECK(map.addTileVisual({replacement, 1u, 0u, 4u, 4u, 4u, 0x00ff00ffu}));
+        return map;
+    };
+    const auto writeMap = [&](ayt::resource::TilemapAsset& map) {
+        std::vector<ayt::resource::UInt8> bytes;
+        return map.saveToBinary(bytes) && writeBinaryFile(mapPath, bytes);
+    };
+    auto initial = makeMap(source);
+    CHECK(writeMap(initial));
+
+    auto* renderer = registerTestRenderer();
+    CHECK(renderer != nullptr);
+    if (!renderer) return;
+    auto& world = World::instance();
+    world.shutdown();
+    CHECK(world.initialize());
+    auto* entity = world.createSpatialEntity();
+    auto* component = entity->addComponent<TilemapComponent>();
+    component->tilemapPath = mapPath;
+    auto& resourceManager = ayt::resource::ResourceManager::instance();
+    auto live = resourceManager.load<ayt::resource::TilemapAsset>(mapPath);
+    CHECK(live != nullptr);
+
+    auto& runtime = TilemapAnimationRuntime::instance();
+    runtime.clear();
+    ayt::entity::TilemapAnimationTickSystem tick;
+    tick.onUpdate(0);
+    ayt::entity::TilemapRenderSystem system;
+    system.onStart();
+    ayt::render::RenderScene scene;
+    const auto tintMatches = [&](float r, float g, float b) {
+        scene.clear();
+        system.buildRenderScene(scene);
+        CHECK_INT_EQ(scene.items().size(), 1u);
+        if (scene.items().size() != 1) return;
+        const auto* payload = scene.items()[0].payload;
+        CHECK(payload != nullptr);
+        if (!payload) return;
+        CHECK_FLOAT_EQ(payload->tintRGBA.x, r, 1e-5f);
+        CHECK_FLOAT_EQ(payload->tintRGBA.y, g, 1e-5f);
+        CHECK_FLOAT_EQ(payload->tintRGBA.z, b, 1e-5f);
+        CHECK_FLOAT_EQ(payload->tintRGBA.w, 1, 1e-5f);
+    };
+    tintMatches(1, 1, 1);
+
+    const ayt::resource::TileAnimationFrame frames[] = {{animated, 100}};
+    if (live) CHECK(live->setAnimationEntry(source, frames, 1u));
+    tick.onUpdate(0);
+    tintMatches(1, 127.f / 255.f, 127.f / 255.f);
+    CHECK_INT_EQ(system.lastFrameStats().authoredChunksBatched, 1u);
+    tintMatches(1, 127.f / 255.f, 127.f / 255.f);
+    CHECK_INT_EQ(system.lastFrameStats().authoredChunksBatched, 0u);
+
+    auto next = makeMap(replacement);
+    CHECK(next.setAnimationEntry(source, frames, 1u));
+    CHECK(writeMap(next));
+    const uint64_t definition = runtime.find(mapPath) ? runtime.find(mapPath)->definitionRevision : 0u;
+    CHECK(resourceManager.refreshPublishedResources({mapPath}));
+    tick.onUpdate(0);
+    const auto* entry = runtime.find(mapPath);
+    CHECK(entry != nullptr && entry->definitionRevision == definition);
+    tintMatches(0, 1, 0);
+    CHECK_INT_EQ(system.lastFrameStats().authoredChunksBatched, 1u);
+
+    renderer->shutdown();
+    unregisterTestRenderer();
+    world.shutdown();
+    runtime.clear();
+    resourceManager.unloadResource(mapPath);
+    std::remove(texPath.c_str());
+    std::remove(mapPath.c_str());
+    std::remove(ignored.c_str());
+}
+
+TEST_CASE(external_atlas_layers_mirror_and_submit_a_sampled_pose_in_region)
+{
+    if (!shadercAvailable()) SKIP_TEST("shaderc unavailable");
+    std::string texPath, ignored;
+    CHECK(bakeAnimatedAssets(texPath, ignored));
+    const std::string mapPath = tempPath("tilemap-atlas-layers.aytilemap");
+    ayt::resource::TilemapAsset map;
+    map.create(1u, 1u, 16u, 16u,
+        ayt::resource::TilemapPackMode::Narrow16, 1u, nullptr, 0u);
+    const ayt::resource::UInt32 base[] = {1u}, upper[] = {2u}, detail[] = {3u};
+    CHECK(map.setLayer(0u, false, base, 1u));
+    CHECK(map.setLayer(1u, true, upper, 1u));
+    CHECK(map.setLayer(2u, true, detail, 1u));
+    std::vector<ayt::resource::UInt8> bytes;
+    CHECK(map.saveToBinary(bytes) && writeBinaryFile(mapPath, bytes));
+
+    auto* renderer = registerTestRenderer();
+    CHECK(renderer != nullptr);
+    if (!renderer) return;
+    auto& world = World::instance();
+    world.shutdown();
+    CHECK(world.initialize());
+    CHECK(world.connectedSpaces().addRegion(15u));
+    auto* entity = world.createSpatialEntity();
+    CHECK(entity->setSpaceRegion(15u));
+    auto* component = entity->addComponent<TilemapComponent>();
+    component->tilemapPath = mapPath;
+    component->atlasTexturePath = texPath;
+    component->atlasTilesPerRow = 4;
+    auto* transform = entity->transform();
+    transform->scale = {-1, 1, 1};
+    const ayt::math::FQuaternion rotation{0, 0, 0, 1};
+    transform->applySimulationPose({2, 0, 0}, rotation);
+    transform->applySimulationPose({14, 0, 0}, rotation);
+
+    ayt::entity::TilemapRenderSystem system;
+    system.onStart();
+    ayt::render::RenderScene scene;
+    system.buildRenderScene(scene);
+    CHECK_INT_EQ(scene.items().size(), 2u);
+    CHECK_INT_EQ(system.lastFrameStats().cellsVisited, 2u);
+    const float alpha = ayt::game::GameLoop::instance().getInterpolationFactor();
+    const float sampled = transform->interpolatedPosition(alpha).x;
+    for (const auto& item : scene.items()) {
+        CHECK_INT_EQ(item.spaceRegionId, 15u);
+        CHECK_FLOAT_EQ(item.world(0, 0), -1, 1e-5f);
+        CHECK_FLOAT_EQ(item.world(0, 3), sampled, 1e-5f);
+    }
+
+    renderer->shutdown();
+    unregisterTestRenderer();
+    world.shutdown();
+    ayt::resource::ResourceManager::instance().unloadResource(mapPath);
+    std::remove(texPath.c_str());
+    std::remove(mapPath.c_str());
+    std::remove(ignored.c_str());
+}
+
 TEST_CASE(cm5_tilemap_render_animation_closed_loop)
 {
     if (!shadercAvailable()) {

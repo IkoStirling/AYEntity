@@ -60,6 +60,7 @@ TilemapAnimationRuntimeEntry* TilemapAnimationRuntime::ensure(
         if (unchanged) return &it->second;
     }
     TilemapAnimationRuntimeEntry e;
+    e.definitionRevision = ++_lastDefinitionRevision;
     e.sourceEntryCount = count;
     if (it != _byPath.end()) e.revision = it->second.revision + 1;
     if (count > 0) {

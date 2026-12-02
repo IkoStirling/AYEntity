@@ -380,6 +380,7 @@ void SpriteRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
         entry.item.mesh     = quad;
         entry.item.material = resources.material;
         entry.item.world    = entity->worldMatrix(interpolationAlpha);
+        entry.item.spaceRegionId = entity->effectiveSpaceRegion();
         entry.item.shadowFlags = worldLit
             ? ayt::render::makeShadowFlags(sprite->castShadow, /*receive=*/true)
             : ayt::render::ShadowFlags::None;

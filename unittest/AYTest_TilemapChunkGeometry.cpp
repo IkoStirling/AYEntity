@@ -180,6 +180,20 @@ TEST_CASE(V3GeometryUsesLayerSourceRectAndTintBatches)
     CHECK_FLOAT_EQ(batches[1].geometry.vertices[0].x, 16.0f, 1e-6f);
 }
 
+TEST_CASE(Full64By64ShadowChunkUsesTheLastUint16Vertex)
+{
+    TilemapAsset map;
+    map.create(64u, 64u, 16u, 16u,
+               TilemapPackMode::Narrow16, 0u, nullptr, 0u);
+    const std::vector<UInt8> masks(64u * 64u, 0x0fu);
+    CHECK_TRUE(map.setShadowData(0x00000080u, masks.data(), static_cast<UInt32>(masks.size())));
+    const auto geometry = buildTilemapShadowGeometry(map, 0u, 0u, 64u, 64u);
+    CHECK_INT_EQ(geometry.cells, 64u * 64u * 4u);
+    CHECK_INT_EQ(geometry.vertices.size(), 65536u);
+    CHECK_INT_EQ(geometry.indices.size(), 98304u);
+    if (!geometry.indices.empty()) CHECK_INT_EQ(geometry.indices.back(), 65535u);
+}
+
 TEST_CASE(V3ShadowGeometryUsesSemanticQuadrants)
 {
     TilemapAsset map;
