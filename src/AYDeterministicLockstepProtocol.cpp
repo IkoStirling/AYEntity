@@ -43,8 +43,21 @@ bool DetLockstepBarrier::acceptInput(std::uint32_t member,std::uint64_t tick,std
     if(frame!=_inputs.end()){const auto it=frame->second.find(member);if(it!=frame->second.end()){
         if(std::equal(it->second.begin(),it->second.end(),input.begin(),input.end()))return true;
         return reject("conflicting input member="+std::to_string(member)+" tick="+std::to_string(tick),true);}}
+    if(tick<_next)return reject("lockstep input outside retained history");
+    if(tick==_next && input.size()<=_config.maxBufferedBytes &&
+        input.size()>_config.maxBufferedBytes-_bytes && synchronized()){
+        // An agreed current hash proves every member has consumed the prior inputs.
+        // Release only as much oldest committed history as the current tick needs.
+        while(!_inputs.empty() && _inputs.begin()->first<_next &&
+            input.size()>_config.maxBufferedBytes-_bytes)discardOldestInput();
+    }
     if(input.size()>_config.maxBufferedBytes-_bytes)return reject("lockstep buffered input limit");
     _inputs[tick][member]={input.begin(),input.end()};_bytes+=input.size();return true;
+}
+void DetLockstepBarrier::discardOldestInput() noexcept {
+    const auto oldest=_inputs.begin();
+    for(const auto& [id,bytes]:oldest->second)_bytes-=bytes.size();
+    _inputs.erase(oldest);
 }
 bool DetLockstepBarrier::acceptHash(std::uint32_t member,std::uint64_t tick,std::uint64_t hash) {
     const auto oldest=std::max(_initialTick,_next>_config.historyTicks?_next-_config.historyTicks:0);
@@ -93,7 +106,7 @@ std::map<std::uint32_t,std::vector<std::uint8_t>> DetLockstepBarrier::inputs() c
 bool DetLockstepBarrier::commit(std::uint64_t hash) {
     if(!ready() || _next==UINT64_MAX)return reject("lockstep commit not ready");++_next;
     const auto oldest=std::max(_initialTick,_next>_config.historyTicks?_next-_config.historyTicks:0);
-    while(!_inputs.empty() && _inputs.begin()->first<oldest){for(const auto& [id,b]:_inputs.begin()->second)_bytes-=b.size();_inputs.erase(_inputs.begin());}
+    while(!_inputs.empty() && _inputs.begin()->first<oldest)discardOldestInput();
     while(!_hashes.empty() && _hashes.begin()->first<oldest)_hashes.erase(_hashes.begin());
     return acceptHash(_config.localMember,_next,hash);
 }

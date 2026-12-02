@@ -63,7 +63,10 @@ DetLevel2D compatibility(const fs::path& legacy){witness={"accepted-level9-byte-
     // Stage54 installed/accepted examples/detbrain/content.dlt, complete source
     // SHA25620d071e3ebab83a22aad0453b8e669d7d3f95f49c58db85ed30b835d1f19f274.
     // This raw-byte witness is neither a regenerated full CP nor authentication.
-    require(text.size()==1007 && hash(text)==UINT64_C(3709426871840008472),"Accepted Level9 complete source-byte fingerprint");
+    const auto sourceHash=hash(text);
+    const bool acceptedSource=(text.size()==1007 && sourceHash==UINT64_C(3709426871840008472))
+        || (text.size()==980 && sourceHash==UINT64_C(3155852323544543593));
+    require(acceptedSource,"Accepted Level9 source fingerprint with CRLF or LF endings");
     DetLevel2D old;std::string error;const bool decoded=decodeDetLevel2D(text,old,error);require(decoded,error);
     // The accepted source is physical CRLF; the Stage54 accepted writer emitted LF.
     // Pin that earlier canonical result independently rather than equating the two spellings.

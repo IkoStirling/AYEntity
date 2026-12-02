@@ -64,9 +64,11 @@ void equal(DeterministicSession& session,const DetSessionCheckpoint& expected,co
     require(encodeDetCheckpoint(*witness.actual)==encodeDetCheckpoint(expected),phase+" at nextTick "+std::to_string(expected.nextTick));++comparisons;}
 
 void compatibility(const fs::path& path){witness={"accepted-Level10-compatibility",{},{},{},{}};const auto source=read(path);
-    // Stage56 accepted source is1156 CRLF bytes. Its already accepted CLI
-    // canonical artifact is1126 LF bytes; these are distinct byte witnesses.
-    require(source.size()==1156 && hash(source)==UINT64_C(3109901471447196851),"Accepted Level10 complete physical source fingerprint");
+    // Git may check out the accepted source verbatim or with LF endings.
+    const auto sourceHash=hash(source);
+    const bool acceptedSource=(source.size()==1156 && sourceHash==UINT64_C(3109901471447196851))
+        || (source.size()==1126 && sourceHash==UINT64_C(1909346928465245357));
+    require(acceptedSource,"Accepted Level10 source fingerprint with CRLF or LF endings");
     DetLevel2D old;std::string error;const bool decoded=decodeDetLevel2D(source,old,error);require(decoded,error);
     const auto canonical=encodeDetLevel2D(old);require(canonical.size()==1126 && hash(canonical)==UINT64_C(1909346928465245357)
         && old.formatVersion==10 && !old.brainLineOfSight && detLevelSessionConfig(old).contentHash==UINT64_C(15814538279326814389),

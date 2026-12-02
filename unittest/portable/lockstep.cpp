@@ -25,6 +25,29 @@ int main(){try {
     auto mismatch=peer(2,9),receiver=peer(1);require(!receiver.receive(2,mismatch.packets().front()) && receiver.faulted());
     auto disconnected=peer(1);disconnected.disconnect(2);require(disconnected.faulted());
     auto limited=peer(1);require(!limited.submit(0,std::vector<std::uint8_t>(4097)) && !limited.faulted());
+    const std::vector<std::uint8_t> encodedEmptyFrame(32,0);
+    DetLockstepBarrier singleFrame({17,1,1,{1},0,1,32},{1},0);
+    for(std::uint64_t tick=0;tick<3;++tick){
+        require(singleFrame.submit(tick,encodedEmptyFrame));
+        require(singleFrame.ready() && singleFrame.commit(tick+1));
+    }
+    require(singleFrame.nextTick()==3 && !singleFrame.faulted());
+
+    DetLockstepBarrier early({17,1,1,{1,2},0,1,64},{1},0);
+    DetLockstepBarrier late({17,1,2,{1,2},0,1,64},{1},0);
+    require(early.submit(0,encodedEmptyFrame) && late.submit(0,encodedEmptyFrame));
+    deliver(late,early);
+    require(early.ready() && early.commit(1));
+    require(!early.submit(1,encodedEmptyFrame) && !early.faulted());
+    deliver(early,late);
+    require(late.ready() && late.commit(1));
+    const auto latePackets=late.packets();
+    require(early.receive(2,latePackets.back()));
+    require(early.synchronized() && early.submit(1,encodedEmptyFrame));
+    require(!early.receive(2,latePackets.at(1)) && !early.faulted());
+    require(late.submit(1,encodedEmptyFrame));
+    const auto lateNextPackets=late.packets();
+    require(early.receive(2,lateNextPackets.at(1)) && early.ready());
     // Exact independent recurrence modulo 2^64 for the 10000 synchronized inputs.
     require(state==0x0152ad311d9348e8ull);
     std::cout<<"PASS lockstep: 10000 ticks / 3 peers, reorder/drop/duplicate recovery, identity, manifest, conflicts and bounds\n";

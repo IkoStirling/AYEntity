@@ -11,6 +11,8 @@ struct DetLockstepConfig {
     std::uint32_t epoch=1,localMember=0;
     std::vector<std::uint32_t> members;
     std::uint32_t futureTicks=8,historyTicks=8;
+    /// Byte budget shared with retained inputs. Current inputs may reclaim
+    /// committed history once every member has agreed on the current hash.
     std::uint64_t maxBufferedBytes=4*1024*1024;
 };
 /** @brief Transport-independent fixed-roster input and state-hash barrier.
@@ -43,6 +45,7 @@ public:
     const DetLockstepConfig& config() const {return _config;}
 private:
     bool acceptInput(std::uint32_t member,std::uint64_t tick,std::span<const std::uint8_t> input);
+    void discardOldestInput() noexcept;
     bool acceptHash(std::uint32_t member,std::uint64_t tick,std::uint64_t hash);
     bool reject(std::string error,bool fault=false);
     std::vector<std::uint8_t> packet(std::uint32_t kind,std::uint64_t tick,std::span<const std::uint8_t> body) const;
