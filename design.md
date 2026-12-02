@@ -1520,7 +1520,7 @@ mass / friction / restitution / velocity 字段是死字段。本次补齐 creat
   2. collider 同步：`revision` 变更或 deep-compare 不等 → destroy 旧 collider 句柄 → 按 `shapes[]` 顺序重建。
   3. pose 提交（EntityToPhysics，revision 快路径 + poseEquals 兜底，与 2859aa2 相同）。
   4. epoch sweep：实体销毁 / 组件移除 → **destroy 自己创建的 body + collider**（修复此前 body 泄漏）。
-- **FixedPostPhysics `syncPhysicsToEntity()`**：PhysicsToEntity snapshot → Transform `applySimulationPose` + velocity 写回（原逻辑不动）。
+- **FixedPostPhysics `syncPhysicsToEntity()`**：PhysicsToEntity snapshot → Transform `applySimulationPose`，同时更新组件速度和桥接的速度基线。下一个 FixedPrePhysics 只提交组件的实际速度编辑。
 - **所有权规则**：桥创建的 body（`ownsBody`）在 sweep / manager 切换时销毁；外部预置句柄（场景作者）只收养不销毁。
   `shutdown()` 只清表不销毁（PhysicsManager 自身 shutdown 会销毁后端 world 的全部 body，避免子系统关停顺序导致悬垂）。
 

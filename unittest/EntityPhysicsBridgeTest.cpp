@@ -18,6 +18,7 @@
 #include <AYEntity/components/TransformComponent.h>
 
 #include <AYPhysics/PhysicsManager.h>
+#include <AYPhysics/PhysicsWorld2D.h>
 #include <AYPhysics/PhysicsBackendTestAccess.h>
 
 #include <AYTest.h>
@@ -485,6 +486,53 @@ TEST_CASE(bridge_2d_body_and_collider_creation)
     rig.bridge.syncEntityToPhysics();  // sweep destroys the 2D body
     rig.manager->shutdown();
     World::instance().shutdown();
+}
+
+TEST_CASE(physics_velocity_writeback_does_not_cancel_a_queued_impulse)
+{
+    using namespace ayt::physics;
+    PhysicsBackendDescriptor desc;
+    desc.kind3D = BackendKind::Null;
+    desc.kind2D = BackendKind::DefaultBox2D;
+    TestRig rig(desc);
+    CHECK(rig.manager != nullptr);
+    if (!rig.manager) {
+        World::instance().shutdown();
+        return;
+    }
+    auto& world = World::instance();
+    auto* entity = world.createSpatialEntity();
+    auto* body = entity->addComponent<RigidBodyComponent>();
+    body->setPhysicsDimension(RigidBodyComponent::PhysicsDimension::TwoD);
+    entity->addComponent<ColliderComponent>()->addShape();
+    const auto cleanup = [&] {
+        world.destroyEntity(entity);
+        rig.bridge.shutdown();
+        rig.manager->shutdown();
+        world.shutdown();
+    };
+    rig.bridge.syncEntityToPhysics();
+    CHECK(rig.manager->stepAndWait(kStep) == PhysResult::Ok);
+    if (rig.manager->fetchResults().transforms.empty()) {
+        cleanup();
+        SKIP_TEST("Box2D simulation backend is unavailable");
+    }
+    rig.bridge.syncPhysicsToEntity();
+    CHECK(body->getVelocityY() < 0);
+    CHECK(rig.manager->world2D()->applyImpulse(
+        body->getBodyHandle(), {4, 0, 0}, {0, 0, 0}) == PhysResult::Ok);
+
+    rig.bridge.syncEntityToPhysics();
+    CHECK(rig.manager->stepAndWait(kStep) == PhysResult::Ok);
+    rig.bridge.syncPhysicsToEntity();
+    CHECK(body->getVelocityX() > 3.9f);
+
+    body->setVelocity(2, 0, 0);
+    rig.bridge.syncEntityToPhysics();
+    CHECK(rig.manager->stepAndWait(kStep) == PhysResult::Ok);
+    rig.bridge.syncPhysicsToEntity();
+    CHECK_FLOAT_EQ(body->getVelocityX(), 2, 0.01f);
+    cleanup();
 }
 
 // =============================================================================

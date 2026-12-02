@@ -781,6 +781,9 @@ void EntityPhysicsBridge::syncPhysicsToEntity()
         binding.rigidBody->setVelocity(body.linearVelocity.x,
                                        body.linearVelocity.y,
                                        body.linearVelocity.z);
+        binding.lastSyncedVelocity[0] = body.linearVelocity.x;
+        binding.lastSyncedVelocity[1] = body.linearVelocity.y;
+        binding.lastSyncedVelocity[2] = body.linearVelocity.z;
     }
 }
 
