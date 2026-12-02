@@ -15,6 +15,7 @@ set(SOURCES
     AYTest_DeterministicLane.cpp
     AYTest_DetFloatSim.cpp
     SkinnedAnimationTest.cpp
+    AYTest_RigidNodeAnimation.cpp
     CharacterEntityTest.cpp
     AYTest_SceneSerializer.cpp
     AYTest_ComponentIdentity.cpp

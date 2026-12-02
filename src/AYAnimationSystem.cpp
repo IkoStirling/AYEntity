@@ -43,17 +43,22 @@
 #include <AYResource/assetsDefs/ISkeleton.h>
 #include <AYResource/assetsImpl/Skeleton.h>   // P1.7 — for static_pointer_cast<Skeleton>
 #include <AYResource/ResourceManager.h>
+#include <AYResource/AssetPath.h>
 
 // Phase 1.5 — AnimNotify bridge: drain the player's per-frame fired
 // markers and emit each as AnimNotifyEvent on the engine EventBus.
 #include <AYAnimation/AnimNotifyEvent.h>
 #include <AYAnimation/AnimationPlayer.h>
+#include <AYAnimation/KeySampler.h>
 #include <AYResource/assetsDefs/ISkeletonMask.h>   // P3.x刀1 — formal interface in AYResource
 #include <AYEventSystem/EventBus.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <cmath>
+#include <string_view>
+#include <type_traits>
 
 namespace ayt::entity
 {
@@ -140,9 +145,141 @@ void eraseLastApplied(
 
 } // namespace
 
+namespace {
+template<class Value>
+struct RigidTrack {
+    std::vector<float> times;
+    std::vector<Value> values;
+    std::vector<Value> inTangents;
+    std::vector<Value> outTangents;
+    ayt::resource::AnimInterpolation interpolation{};
+};
+
+template<class Value>
+void readRigidTrack(RigidTrack<Value>& track, const ayt::resource::IAnimation& clip,
+                    unsigned index) {
+    const auto count = clip.getTrackKeyframeCount(index);
+    const auto* times = clip.getTrackTimes(index);
+    const auto* values = clip.getTrackValues(index);
+    if (!track.values.empty() || count < 2 || !values || !times) return;
+    if (!std::is_sorted(times, times + count)
+        || !std::all_of(times, times + count, [](float value) { return std::isfinite(value); })) return;
+    constexpr size_t components = std::is_same_v<Value, math::FQuaternion> ? 4 : 3;
+    const auto copy = [count](const float* raw, std::vector<Value>& target) {
+        if (!raw || !std::all_of(raw, raw + components * count,
+                [](float value) { return std::isfinite(value); })) return;
+        target.reserve(count);
+        for (size_t key = 0; key < count; ++key) {
+            const auto* v = raw + components * key;
+            if constexpr (components == 4) target.emplace_back(v[0], v[1], v[2], v[3]);
+            else target.emplace_back(v[0], v[1], v[2]);
+        }
+    };
+    track.times.assign(times, times + count);
+    copy(values, track.values);
+    track.interpolation = clip.getTrackInterpolation(index);
+    if (track.interpolation == ayt::resource::AnimInterpolation::CubicHermite) {
+        copy(clip.getTrackInTangents(index), track.inTangents);
+        copy(clip.getTrackOutTangents(index), track.outTangents);
+    }
+}
+}
+
+struct RigidNodeAnimationPlayback {
+    std::string path;
+    std::string node;
+    float time = 0;
+    float duration = 0;
+    float ticksPerSecond = 1;
+    RigidTrack<math::FVector3> position;
+    RigidTrack<math::FQuaternion> rotation;
+    RigidTrack<math::FVector3> scale;
+    LocalAnimationOffset offset;
+
+    void bind(const ayt::resource::IAnimation& clip) {
+        duration = clip.getDuration();
+        const float sourceRate = clip.getTicksPerSecond();
+        if (std::isfinite(sourceRate) && sourceRate > 0) ticksPerSecond = sourceRate;
+        for (unsigned index = 0; index < clip.getTrackCount(); ++index) {
+            const auto* target = clip.getTrackNodeName(index);
+            const auto* property = clip.getTrackProperty(index);
+            if (!target || node != target || !property
+                || clip.getTrackBlendMode(index) != ayt::resource::AnimBlendMode::Override) continue;
+            const std::string_view channel(property);
+            const auto type = clip.getTrackType(index);
+            if (channel == "rotation" && type == ayt::resource::AnimTrackType::Quaternion)
+                readRigidTrack(rotation, clip, index);
+            if (channel == "position" && type == ayt::resource::AnimTrackType::Vector3)
+                readRigidTrack(position, clip, index);
+            if (channel == "scale" && type == ayt::resource::AnimTrackType::Vector3)
+                readRigidTrack(scale, clip, index);
+        }
+    }
+
+    void tick(float delta, bool loop) {
+        if (std::isfinite(delta) && std::isfinite(duration) && duration > 0) {
+            const double next = static_cast<double>(time) + delta;
+            if (loop) {
+                const auto remainder = std::fmod(next, duration);
+                time = static_cast<float>(remainder < 0 ? remainder + duration : remainder);
+            } else {
+                time = static_cast<float>(std::clamp(next, 0.0, static_cast<double>(duration)));
+            }
+        }
+        const float sample = time * ticksPerSecond;
+        const auto vectorAt = [sample](const auto& track) {
+            math::FVector3 value{};
+            ayt::anim::sampleTrackVector3(track.values.data(), track.values.size(), track.times,
+                sample, value, track.interpolation, track.inTangents.data(), track.outTangents.data());
+            return value;
+        };
+        if (!position.values.empty()) offset.translation = vectorAt(position) - position.values.front();
+        if (!rotation.values.empty() && rotation.values.front().dot(rotation.values.front()) > 1.e-12f) {
+            math::FQuaternion value;
+            ayt::anim::sampleTrackQuaternion(rotation.values.data(), rotation.values.size(), rotation.times,
+                sample, value, rotation.interpolation, rotation.inTangents.data(), rotation.outTangents.data());
+            offset.rotation = (rotation.values.front().normalize().conjugate() * value).normalize();
+        }
+        if (!scale.values.empty()) {
+            const auto value = vectorAt(scale);
+            const auto& base = scale.values.front();
+            const auto ratio = [](float sampled, float reference) {
+                if (std::fabs(reference) < 1.e-6f) return 1.f;
+                const float result = sampled / reference;
+                return std::isfinite(result) && std::fabs(result) >= 1.e-6f ? result : 1.f;
+            };
+            offset.scale = {ratio(value.x, base.x), ratio(value.y, base.y), ratio(value.z, base.z)};
+        }
+    }
+};
+
 void AnimationSystem::onUpdate(float dt)
 {
     World& world = World::instance();
+    for (Entity* entity : world.query<AnimationComponent>()) {
+        auto* animation = entity->getComponent<AnimationComponent>();
+        auto* transform = entity->getComponent<Transform>();
+        if (animation->rigidNodeTrack.empty() || animation->clipPath.empty() || !transform
+            || entity->getComponent<SkeletonComponent>()) {
+            animation->restartRigidNodePlayback();
+            continue;
+        }
+        auto& playback = animation->_rigidPlayback;
+        if (playback && (playback->path != animation->clipPath || playback->node != animation->rigidNodeTrack))
+            playback.reset();
+        if (!animation->autoplay) continue;
+        if (!playback) {
+            playback = std::make_shared<RigidNodeAnimationPlayback>();
+            playback->path = animation->clipPath;
+            playback->node = animation->rigidNodeTrack;
+            const auto path = ayt::resource::resolveAssetPath({}, playback->path);
+            const auto clip = ayt::resource::ResourceManager::instance().load<ayt::resource::IAnimation>(path);
+            if (clip) playback->bind(*clip);
+            transform->localAnimationOffset =
+                std::shared_ptr<const LocalAnimationOffset>(playback, &playback->offset);
+        }
+        playback->tick(dt * animation->playRate, animation->looping);
+    }
     for (Entity* e : world.query<SkeletonComponent, AnimationComponent>()) {
         if (e == nullptr) continue;
         SkeletonComponent* skel = e->getComponent<SkeletonComponent>();

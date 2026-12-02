@@ -4,6 +4,7 @@
 // paired SkeletonComponent.
 
 #include <AYEntity/IEntity.h>
+#include <memory>
 
 #include <cstdint>
 #include <string>
@@ -64,6 +65,9 @@ struct AdditiveLayerSpec {
 // AdditiveLayerSpec TypeInfo is finalized in AYEntityReflection.cpp
 // (must not live in this header — duplicate static finalizers across
 // TUs corrupt the CRT debug heap; see AYEntityReflection.cpp banner).
+
+class AnimationSystem;
+struct RigidNodeAnimationPlayback;
 
 #define AY_CURRENT_CLASS AnimationComponent
 struct AnimationComponent : public IComponent {
@@ -165,6 +169,11 @@ struct AnimationComponent : public IComponent {
     // retry storm — see _lastAppliedMaskPath latch in AYAnimationSystem).
     AY_PROPERTY(std::string, maskPath, kAttrSerialize)
 
+    /// Exact node track name for rigid playback on this spatial entity.
+    /// Empty selects the existing skeletal path. A SkeletonComponent takes precedence.
+    /// Multi-key override tracks apply relative to their first sample over the authored pose.
+    AY_PROPERTY(std::string, rigidNodeTrack, kAttrSerialize)
+
     AnimationComponent() {
         autoplay = true;
         looping  = true;
@@ -184,6 +193,19 @@ struct AnimationComponent : public IComponent {
     }
 
     bool isValid() const { return !clipPath.empty(); }
+
+    /// Discard the rigid pose and restart from time zero on the next animation tick.
+    void restartRigidNodePlayback() noexcept { _rigidPlayback.reset(); }
+    /// Stop playback and expose the authored transform until explicitly resumed.
+    void stopRigidNodePlayback() noexcept {
+        autoplay = false;
+        restartRigidNodePlayback();
+    }
+    void onDetach() override { restartRigidNodePlayback(); }
+
+private:
+    friend class AnimationSystem;
+    std::shared_ptr<RigidNodeAnimationPlayback> _rigidPlayback;
 };
 #undef AY_CURRENT_CLASS
 

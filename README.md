@@ -2036,3 +2036,27 @@ sync. The Editor exposes the settings under **Physics / Gravity / Advanced**.
 `AYEntity/LipSyncPresenter2D.h` 提供 `presentLipSyncAttachment2D`。宿主采样 AY2D 口型轨，
 传入当前嘴型、解析后的纹理键、图片尺寸及角色命名挂点。函数更新已有挂点和嘴图子 Sprite，
 在缺少挂点或图片时隐藏嘴部。
+
+## Rigid-node animation
+
+For a spatial entity with no SkeletonComponent, set its AnimationComponent
+`clipPath` and `rigidNodeTrack` to the exact cooked clip and its node track name.
+Each component binds and advances only its own entity. An empty selector from
+an older scene preserves the previous behavior. A SkeletonComponent continues
+to select skeletal playback.
+
+The rigid path plays base override TRS tracks. Position uses the difference
+from the first key in parent-local space, rotation post-multiplies the authored
+orientation by the relative quaternion, and scale multiplies by the relative
+scale. A constant single-key track has zero relative motion. Missing channels
+leave their authored fields alone. Near-zero or non-finite scale ratios fall
+back to unit scale. The runtime offset affects the spatial presentation
+matrix and children. The authored transform is kept in scene JSON; model tree
+assembly and per-node pivots are provided by the caller.
+
+Path or node changes discard the current binding. `autoplay=false` pauses an
+existing binding; `restartRigidNodePlayback()` clears its time and offset.
+`stopRigidNodePlayback()` also pauses and returns to the authored pose.
+Component removal clears the offset. `looping=false` clamps the time at the
+endpoints, and play rate is in clip seconds per update second. Rigid bindings
+do not apply additive tracks, masks, skeletal root motion, or notifies.

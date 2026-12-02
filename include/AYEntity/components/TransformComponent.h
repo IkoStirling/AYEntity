@@ -9,9 +9,17 @@
 
 #include <AYCore.h>
 #include <AYEntity/IEntity.h>
+#include <memory>
 
 namespace ayt::entity
 {
+
+/// Presentation-only local animation relative to the authored transform.
+struct LocalAnimationOffset {
+    math::FVector3 translation{0, 0, 0};
+    math::FQuaternion rotation{0, 0, 0, 1};
+    math::FVector3 scale{1, 1, 1};
+};
 
 #define AY_CURRENT_CLASS Transform
 /// Intrinsic local pose of Spatial entities. IComponent is a legacy reflection/query adapter;
@@ -120,6 +128,8 @@ struct Transform : public IComponent {
         scale.z *= factor;
         ++revision;
     }
+    /// Presentation offset expires when its animation binding is released.
+    std::weak_ptr<const LocalAnimationOffset> localAnimationOffset;
 };
 #undef AY_CURRENT_CLASS
 

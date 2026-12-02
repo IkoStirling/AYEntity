@@ -192,14 +192,42 @@ bool Entity::setOwner(Entity* owner, std::string* error) {
     _owner = owner ? _world->getEntityHandle(owner->getId()) : EntityHandle{};
     return true;
 }
+namespace {
+math::FVector3 withoutAnimation(const Transform& pose, const math::FVector3& position) {
+    const auto offset = pose.localAnimationOffset.lock();
+    return offset ? position - offset->translation : position;
+}
+math::FQuaternion withoutAnimation(const Transform& pose, const math::FQuaternion& rotation) {
+    const auto offset = pose.localAnimationOffset.lock();
+    return offset ? (rotation * offset->rotation.conjugate()).normalize() : rotation;
+}
+void removeAnimationFromLocalTrs(const Transform& pose, Transform& desired) {
+    const auto offset = pose.localAnimationOffset.lock();
+    if (!offset) return;
+    desired.position -= offset->translation;
+    desired.rotation = (desired.rotation * offset->rotation.conjugate()).normalize();
+    desired.scale = {desired.scale.x / offset->scale.x,
+                     desired.scale.y / offset->scale.y,
+                     desired.scale.z / offset->scale.z};
+}
+}
+
 math::Float4x4 Entity::worldMatrix(float alpha) const {
     std::vector<const Entity*> chain;
     for (auto* cursor = this; cursor; cursor = cursor->spatialParent()) chain.push_back(cursor);
     auto result = math::Float4x4::identity();
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
         const auto* pose = (*it)->transform();
-        if (pose) result = result * math::Transform::getMatrix(pose->interpolatedPosition(alpha),
-            pose->interpolatedRotation(alpha), pose->scale);
+        if (!pose) continue;
+        auto position = pose->interpolatedPosition(alpha);
+        auto rotation = pose->interpolatedRotation(alpha);
+        auto scale = pose->scale;
+        if (const auto offset = pose->localAnimationOffset.lock()) {
+            position += offset->translation;
+            rotation = (rotation * offset->rotation).normalize();
+            scale = scale * offset->scale;
+        }
+        result = result * math::Transform::getMatrix(position, rotation, scale);
     }
     return result;
 }
@@ -212,7 +240,9 @@ bool Entity::worldPose(math::FVector3& position, math::FQuaternion& rotation, fl
     for (auto* cursor = this; cursor; cursor = cursor->spatialParent()) chain.push_back(cursor);
     rotation = {0,0,0,1};
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-        auto q = (*it)->transform()->interpolatedRotation(alpha);
+        const auto* pose = (*it)->transform();
+        auto q = pose->interpolatedRotation(alpha);
+        if (const auto offset = pose->localAnimationOffset.lock()) q = q * offset->rotation;
         if (!std::isfinite(q.dot(q)) || q.dot(q) < 1e-12f) return false;
         rotation = rotation * q.normalize();
     }
@@ -235,7 +265,9 @@ bool Entity::setWorldPose(const math::FVector3& position, const math::FQuaternio
         if (!std::isfinite(localPosition.x) || !std::isfinite(localPosition.y) || !std::isfinite(localPosition.z))
             return fail(error,"Invalid world-to-local presentation position");
     }
-    _transform->setPresentationPose(localPosition,localRotation); return true;
+    _transform->setPresentationPose(withoutAnimation(*_transform, localPosition),
+                                    withoutAnimation(*_transform, localRotation));
+    return true;
 }
 bool Entity::setWorldMatrix(const math::Float4x4& matrix, std::string* error) {
     if (!isSpatial()) return fail(error, "Data entities have no spatial pose");
@@ -248,6 +280,7 @@ bool Entity::setWorldMatrix(const math::Float4x4& matrix, std::string* error) {
     }
     Transform checked;
     if (!localTrs(local, checked)) return fail(error, "Requested local transform is singular or cannot be represented as TRS");
+    removeAnimationFromLocalTrs(*_transform, checked);
     _transform->position = checked.position; _transform->rotation = checked.rotation; _transform->scale = checked.scale;
     _transform->hasPreviousSimulationPose = false; ++_transform->revision;
     return true;
@@ -284,6 +317,7 @@ bool Entity::setSpatialParent(Entity* parent, ReparentMode mode, std::string* er
     }
     _spatialParent = parent ? _world->getEntityHandle(parent->getId()) : EntityHandle{};
     if (mode == ReparentMode::KeepWorld) {
+        removeAnimationFromLocalTrs(*_transform, checked);
         _transform->position = checked.position; _transform->rotation = checked.rotation; _transform->scale = checked.scale;
     }
     _transform->hasPreviousSimulationPose = false; ++_transform->revision;
