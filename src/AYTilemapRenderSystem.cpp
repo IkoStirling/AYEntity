@@ -739,7 +739,9 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
                             component->layer,
                             component->sortingKey + static_cast<int32_t>(
                                 resources.tilemap->getLayerCount()));
-                        draw.payload.renderDomain = renderDomain;
+                        draw.payload.renderDomain = worldLit
+                            ? ayt::render::RenderDomain2D::WorldLitSemanticShadow
+                            : renderDomain;
                         draw.payload.uvMapping =
                             ayt::render::UvMapping2D::BakedAtlas;
                         draw.payload.samplingQuality =

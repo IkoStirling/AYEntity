@@ -3722,3 +3722,7 @@ Tilemap chunk vertices carry one normalized texel-center rectangle per tile.
 Dense grid atlases and authored rectangles populate it with the same bounds
 at all four corners. The SceneOverlay 4-tap and 9-tap shaders use it to keep
 each neighboring sample on the source tile.
+
+In WorldLit mode, TilemapRenderSystem sends authored semantic shadows to the
+depth-tested world color composite with their baked geometry, layer and tint.
+SceneOverlay mode keeps these shadows in its camera overlay ordering.

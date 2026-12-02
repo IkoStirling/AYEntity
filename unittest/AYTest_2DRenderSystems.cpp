@@ -152,7 +152,8 @@ void unregisterTestRenderer()
 // Write a real .aytex atlas (8x8 checkerboard) + a real .aytilemap
 // (2 cols x 3 rows, all tiles = defaultTileId 5) to temp files.
 // Returns false if any write failed (test aborts).
-bool bakeAssets(std::string& outTexPath, std::string& outMapPath)
+bool bakeAssets(std::string& outTexPath, std::string& outMapPath,
+                bool withSemanticShadow = false)
 {
     ayt::resource::Texture texture;
     texture.createCheckerboard(8, 8, 4);
@@ -169,11 +170,13 @@ bool bakeAssets(std::string& outTexPath, std::string& outMapPath)
     map.create(2u, 3u, 32u, 32u,
                ayt::resource::TilemapPackMode::Narrow16,
                /*defaultTileId=*/5u, nullptr, 0u);
+    const ayt::resource::UInt8 mask[] = {0x0f, 0, 0, 0, 0, 0};
+    if (withSemanticShadow && !map.setShadowData(0x10306080u, mask, 6u)) return false;
     std::vector<ayt::resource::UInt8> mapBinary;
     if (!map.saveToBinary(mapBinary)) {
         return false;
     }
-    outMapPath = tempPath("map.aytilemap");
+    outMapPath = tempPath(withSemanticShadow ? "map-shadow.aytilemap" : "map.aytilemap");
     return writeBinaryFile(outMapPath, mapBinary);
 }
 
@@ -578,6 +581,53 @@ TEST_CASE(authored_tilemap_reuses_static_batches_and_only_rebuilds_animated_chun
     unregisterTestRenderer();
     world.shutdown();
     runtime.clear();
+    removeFile(texPath);
+    removeFile(mapPath);
+}
+
+TEST_CASE(semantic_tilemap_shadow_preserves_world_domain_and_tint)
+{
+    if (!shadercAvailable()) {
+        std::cerr << "[AYEntity test] SKIP: shaderc not available.\n";
+        return;
+    }
+    std::string texPath, mapPath;
+    CHECK(bakeAssets(texPath, mapPath, true));
+    auto* rss = registerTestRenderer();
+    CHECK_NOT_NULL(rss);
+    if (!rss) return;
+    auto& world = World::instance();
+    world.initialize();
+    auto* tile = world.createSpatialEntity()->addComponent<TilemapComponent>();
+    tile->tilemapPath = mapPath;
+    tile->atlasTexturePath = texPath;
+    tile->atlasTilesPerRow = 8;
+    tile->atlasTilesPerColumn = 4;
+    ayt::entity::TilemapRenderSystem system;
+    system.onStart();
+
+    using ayt::render::RenderDomain2D;
+    for (const int mode : {0, 1}) {
+        tile->renderDomain = mode;
+        ayt::render::RenderScene scene;
+        system.buildRenderScene(scene);
+        CHECK_INT_EQ(scene.items().size(), 2u);
+        if (scene.items().size() != 2) continue;
+        const auto& base = scene.items()[0];
+        const auto& shadow = scene.items()[1];
+        CHECK(base.payload && shadow.payload);
+        if (!base.payload || !shadow.payload) continue;
+        CHECK(base.payload->renderDomain == (mode ? RenderDomain2D::WorldLit : RenderDomain2D::SceneOverlay));
+        CHECK(shadow.payload->renderDomain == (mode ? RenderDomain2D::WorldLitSemanticShadow : RenderDomain2D::SceneOverlay));
+        CHECK(shadow.payload->packedSortKey > base.payload->packedSortKey);
+        CHECK_FLOAT_EQ(shadow.payload->tintRGBA.x, 16.f / 255.f, 1e-6f);
+        CHECK_FLOAT_EQ(shadow.payload->tintRGBA.z, 96.f / 255.f, 1e-6f);
+        CHECK_FLOAT_EQ(shadow.payload->tintRGBA.w, 128.f / 255.f, 1e-6f);
+        CHECK(shadow.shadowFlags == ayt::render::ShadowFlags::None);
+    }
+    rss->shutdown();
+    unregisterTestRenderer();
+    world.shutdown();
     removeFile(texPath);
     removeFile(mapPath);
 }
