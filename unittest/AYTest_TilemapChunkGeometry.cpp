@@ -117,6 +117,13 @@ TEST_CASE(ChunkGeometryBatchesCellsAndBakesAtlasUv)
     CHECK_FLOAT_EQ(geometry.vertices[0].v, 1.0f / 4.0f - 0.5f / 64.0f, 1e-6f);
     CHECK_FLOAT_EQ(geometry.vertices[2].u, 6.0f / 8.0f - 0.5f / 256.0f, 1e-6f);
     CHECK_FLOAT_EQ(geometry.vertices[2].v, 0.5f / 64.0f, 1e-6f);
+    for (size_t corner = 0; corner < 4; ++corner) {
+        const auto& vertex = geometry.vertices[corner];
+        CHECK_FLOAT_EQ(vertex.uMin, 5.0f / 8.0f + 0.5f / 256.0f, 1e-6f);
+        CHECK_FLOAT_EQ(vertex.vMin, 0.5f / 64.0f, 1e-6f);
+        CHECK_FLOAT_EQ(vertex.uMax, 6.0f / 8.0f - 0.5f / 256.0f, 1e-6f);
+        CHECK_FLOAT_EQ(vertex.vMax, 1.0f / 4.0f - 0.5f / 64.0f, 1e-6f);
+    }
     CHECK_INT_EQ(geometry.indices[0], 0u);
     CHECK_INT_EQ(geometry.indices[5], 3u);
     CHECK_INT_EQ(geometry.indices[6], 4u);
@@ -176,6 +183,12 @@ TEST_CASE(V3GeometryUsesLayerSourceRectAndTintBatches)
     CHECK_FLOAT_EQ(batches[0].geometry.vertices[0].u, 32.5f / 64.0f, 1e-6f);
     CHECK_FLOAT_EQ(batches[0].geometry.vertices[0].v, 31.5f / 32.0f, 1e-6f);
     CHECK_FLOAT_EQ(batches[0].geometry.vertices[2].v, 16.5f / 32.0f, 1e-6f);
+    for (const auto& vertex : batches[0].geometry.vertices) {
+        CHECK_FLOAT_EQ(vertex.uMin, 32.5f / 64.0f, 1e-6f);
+        CHECK_FLOAT_EQ(vertex.vMin, 16.5f / 32.0f, 1e-6f);
+        CHECK_FLOAT_EQ(vertex.uMax, 47.5f / 64.0f, 1e-6f);
+        CHECK_FLOAT_EQ(vertex.vMax, 31.5f / 32.0f, 1e-6f);
+    }
     CHECK_INT_EQ(batches[1].tintRgba, 0xff0000ffu);
     CHECK_FLOAT_EQ(batches[1].geometry.vertices[0].x, 16.0f, 1e-6f);
 }

@@ -3717,3 +3717,8 @@ mirrored cell order, and their 16-bit batches can address vertex 65535.
 Grid Sprite animations carry the remainder of the microsecond conversion across
 presentation updates. Pause retains that remainder. Restart, configuration
 changes and once-mode completion reset the grid clock.
+
+Tilemap chunk vertices carry one normalized texel-center rectangle per tile.
+Dense grid atlases and authored rectangles populate it with the same bounds
+at all four corners. The SceneOverlay 4-tap and 9-tap shaders use it to keep
+each neighboring sample on the source tile.

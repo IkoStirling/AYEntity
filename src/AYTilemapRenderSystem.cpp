@@ -131,6 +131,14 @@ const char* samplingSource(uint32_t quality) noexcept
         static_cast<ayt::render::TilemapSamplingQuality>(quality));
 }
 
+ayt::render::VertexLayoutDesc tilemapVertexLayout()
+{
+    using namespace ayt::render;
+    auto layout = VertexLayoutDesc::position3TexCoord2();
+    layout.add({VertexAttribute::Color0, 4, VertexComponentType::Float, false});
+    return layout;
+}
+
 std::string cacheKey(const TilemapComponent& component,
                      uint32_t chunkCols, uint32_t chunkRows)
 {
@@ -545,7 +553,7 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
                                     cached.mesh = renderer.createMesh(
                                         batch.geometry.vertices.data(),
                                         static_cast<uint32_t>(batch.geometry.vertices.size()),
-                                        ayt::render::VertexLayoutDesc::position3TexCoord2(),
+                                        tilemapVertexLayout(),
                                         batch.geometry.indices.data(),
                                         static_cast<uint32_t>(batch.geometry.indices.size()));
                                 }
@@ -651,7 +659,7 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
                                 cached.mesh = renderer.createMesh(
                                     geometry.vertices.data(),
                                     static_cast<uint32_t>(geometry.vertices.size()),
-                                    ayt::render::VertexLayoutDesc::position3TexCoord2(),
+                                    tilemapVertexLayout(),
                                     geometry.indices.data(),
                                     static_cast<uint32_t>(geometry.indices.size()));
                             }
@@ -712,7 +720,7 @@ void TilemapRenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
                             cached.mesh = renderer.createMesh(
                                 geometry.vertices.data(),
                                 static_cast<uint32_t>(geometry.vertices.size()),
-                                ayt::render::VertexLayoutDesc::position3TexCoord2(),
+                                tilemapVertexLayout(),
                                 geometry.indices.data(),
                                 static_cast<uint32_t>(geometry.indices.size()));
                         }

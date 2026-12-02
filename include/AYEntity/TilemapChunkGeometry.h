@@ -29,7 +29,13 @@ struct TilemapChunkVertex {
     float z = 0.0f;
     float u = 0.0f;
     float v = 0.0f;
+    // The four vertices of a tile carry the same texel-center bounds for filter taps.
+    float uMin = 0.0f;
+    float vMin = 0.0f;
+    float uMax = 0.0f;
+    float vMax = 0.0f;
 };
+static_assert(sizeof(TilemapChunkVertex) == 9u * sizeof(float));
 
 struct TilemapChunkGeometry {
     std::vector<TilemapChunkVertex> vertices;

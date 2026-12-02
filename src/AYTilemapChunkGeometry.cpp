@@ -48,10 +48,10 @@ void appendQuad(TilemapChunkGeometry& out,
 {
     if (out.vertices.size() > std::numeric_limits<uint16_t>::max() - 3u) return;
     const uint16_t base = static_cast<uint16_t>(out.vertices.size());
-    out.vertices.push_back({x0, y0, 0.0f, u0, v1});
-    out.vertices.push_back({x1, y0, 0.0f, u1, v1});
-    out.vertices.push_back({x1, y1, 0.0f, u1, v0});
-    out.vertices.push_back({x0, y1, 0.0f, u0, v0});
+    out.vertices.push_back({x0, y0, 0.0f, u0, v1, u0, v0, u1, v1});
+    out.vertices.push_back({x1, y0, 0.0f, u1, v1, u0, v0, u1, v1});
+    out.vertices.push_back({x1, y1, 0.0f, u1, v0, u0, v0, u1, v1});
+    out.vertices.push_back({x0, y1, 0.0f, u0, v0, u0, v0, u1, v1});
     out.indices.insert(out.indices.end(), {
         base, static_cast<uint16_t>(base + 1u),
         static_cast<uint16_t>(base + 2u), base,
@@ -204,9 +204,8 @@ TilemapChunkGeometry buildTilemapChunkGeometry(
     // chunks below this, but keep the builder independently safe.
     if (cells64 == 0u || cells64 > 16383u) return out;
 
-    out.cells = static_cast<uint32_t>(cells64);
-    out.vertices.reserve(static_cast<size_t>(out.cells) * 4u);
-    out.indices.reserve(static_cast<size_t>(out.cells) * 6u);
+    out.vertices.reserve(static_cast<size_t>(cells64) * 4u);
+    out.indices.reserve(static_cast<size_t>(cells64) * 6u);
 
     const float tileW = static_cast<float>(map.getTileWidth());
     const float tileH = static_cast<float>(map.getTileHeight());
@@ -222,16 +221,7 @@ TilemapChunkGeometry buildTilemapChunkGeometry(
             const float y0 = static_cast<float>(row) * tileH;
             const float x1 = x0 + tileW;
             const float y1 = y0 + tileH;
-            const uint16_t base = static_cast<uint16_t>(out.vertices.size());
-            out.vertices.push_back({x0, y0, 0.0f, uv.uMin, uv.vMax});
-            out.vertices.push_back({x1, y0, 0.0f, uv.uMax, uv.vMax});
-            out.vertices.push_back({x1, y1, 0.0f, uv.uMax, uv.vMin});
-            out.vertices.push_back({x0, y1, 0.0f, uv.uMin, uv.vMin});
-            out.indices.insert(out.indices.end(), {
-                base, static_cast<uint16_t>(base + 1u),
-                static_cast<uint16_t>(base + 2u), base,
-                static_cast<uint16_t>(base + 2u),
-                static_cast<uint16_t>(base + 3u)});
+            appendQuad(out, x0, y0, x1, y1, uv.uMin, uv.vMin, uv.uMax, uv.vMax);
         }
     }
     return out;
