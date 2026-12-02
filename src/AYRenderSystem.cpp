@@ -334,7 +334,7 @@ void RenderSystem::buildRenderScene(ayt::render::RenderScene& scene)
             if(snapshot!=resources.snapshot) {
                 std::vector<CachedDrawResources::Section> sections;
                 std::string firstSlotPath;
-                if(snapshot&&snapshot->sections.size()>1) {
+                if (snapshot && !snapshot->sections.empty()) {
                     sections.reserve(snapshot->sections.size());
                     if(!snapshot->materialSlots.empty()&&!snapshot->materialSlots[0].empty())
                         firstSlotPath=ayt::resource::resolveAssetPath(meshPath,snapshot->materialSlots[0]);

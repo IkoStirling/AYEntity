@@ -107,6 +107,56 @@ TEST_CASE(reordered_slots_keep_asset_defaults_and_explicit_static_override_remai
     CHECK(fixture.subsystem->renderScene().items().size()==2);
     CHECK(original.items()[0].material.id!=original.items()[1].material.id);
 }
+TEST_CASE(single_static_section_uses_its_slot_and_preserves_ranges_and_overrides)
+{
+    SubmissionFixture fixture(false, render::Backend::Noop, nullptr, true);
+    CHECK(fixture.ready);
+    if (!fixture.ready) return;
+
+    auto& renderer = fixture.subsystem->renderer();
+    const auto original = fixture.subsystem->renderScene();
+    const auto firstMaterial = original.items()[0].material;
+    const auto secondMaterial = original.items()[1].material;
+    CHECK(firstMaterial.id != secondMaterial.id);
+    resource::Mesh mesh;
+    CHECK(mesh.load(fixture.meshPath()));
+    mesh._addForTestMaterialSlot("");
+
+    const auto publish = [&](resource::IMesh::Submesh section) {
+        mesh._setForTestSubmeshes(&section, 1u);
+        if (!fixture.save("sections.msh", mesh)) return false;
+        return resource::ResourceManager::instance().refreshPublishedResources({fixture.meshPath()});
+    };
+    const auto expectDraw = [&](uint32_t first, uint32_t count, render::MaterialHandle material) {
+        fixture.subsystem->update(0);
+        const auto& draws = fixture.subsystem->renderScene().items();
+        CHECK(draws.size() == 1u);
+        if (draws.size() != 1u) return;
+        CHECK(draws[0].firstIndex == first);
+        CHECK(draws[0].indexCount == count);
+        CHECK(draws[0].material.id == material.id);
+    };
+
+    CHECK(publish({0u, 6u, 1u, 0u}));
+    expectDraw(0u, 6u, secondMaterial);
+    CHECK(publish({3u, 3u, 1u, 0u}));
+    expectDraw(3u, 3u, secondMaterial);
+
+    fixture.component->materialPath = (fixture.directory / "surface-b.mat").generic_string();
+    expectDraw(0u, 0u, secondMaterial);
+    fixture.component->materialPath = (fixture.directory / "surface.mat").generic_string();
+    fixture.component->outlineHull = true;
+    expectDraw(0u, 0u, firstMaterial);
+    fixture.component->outlineHull = false;
+
+    CHECK(publish({3u, 3u, 2u, 0u}));
+    expectDraw(3u, 3u, firstMaterial);
+    fixture.component->materialPath.clear();
+    fixture.subsystem->update(0);
+    CHECK(fixture.subsystem->renderScene().items().empty());
+    CHECK(original.items().size() == 2u);
+}
+
 TEST_CASE(reloaded_submesh_ranges_follow_current_gpu_content_and_old_packets_stay_owned)
 {
     SubmissionFixture fixture;CHECK(fixture.ready);if(!fixture.ready)return;
