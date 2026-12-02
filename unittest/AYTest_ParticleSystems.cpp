@@ -51,6 +51,118 @@ particle::ParticleEffect burst(uint32_t count=100) {
 }
 }
 TEST_SUITE(AYEntityParticles)
+TEST_CASE(particle_composite_plays_on_first_preparation_when_requested) {
+    Fixture fixture;
+    particle::EffectAsset asset;
+    asset.name="First play";
+    asset.emitters.push_back({"Burst",{},0,burst(1)});
+    const auto path=(std::filesystem::temp_directory_path()/"ay_particle_pending_play.ayparticle").string();
+    CHECK(particle::saveEffectAsset(path,asset));
+    auto& world=entity::World::instance();
+    auto* object=world.createSpatialEntity();
+    auto* component=object->addComponent<entity::ParticleEffectComponent>();
+    component->autoPlay=false;
+    component->effectPath=path;
+    component->play();
+    entity::ParticleSimulationSystem simulation;
+    simulation.onUpdate(0);
+    CHECK(component->runtime && component->runtime->liveParticles()==1);
+    resource::ResourceManager::instance().unloadResource(path);
+    std::filesystem::remove(path);
+}
+TEST_CASE(particle_contact_at_end_of_update_is_reported) {
+    Fixture fixture;
+    auto& world=entity::World::instance();
+    auto* wall=world.createSpatialEntity();
+    wall->transform()->position={1,0,0};
+    auto* surface=wall->addComponent<entity::ParticleSurface2DComponent>();
+    surface->halfExtent={1,2}; surface->ground=false; surface->solid=true;
+    auto effect=burst(1);
+    effect.drag=0; effect.velocityMin=effect.velocityMax={1,0,0}; effect.lifetime={5,5};
+    effect.looping=false;
+    effect.collision2D.mode=particle::CollisionMode2D::Sweep;
+    auto* source=emitter(effect);
+    for(auto* object:world.query<entity::ParticleEmitterComponent>()) object->transform()->position={-1,0,0};
+    entity::ParticleSimulationSystem simulation;
+    simulation.onUpdate(0);
+    simulation.onUpdate(1);
+    CHECK(source->runtime->particles().empty());
+    CHECK_INT_EQ(source->runtime->impacts().size(),1u);
+    if(!source->runtime->impacts().empty()) {
+        CHECK_FLOAT_EQ(source->runtime->impacts()[0].position.x,0,0);
+        CHECK_FLOAT_EQ(source->runtime->impacts()[0].normal.x,-1,0);
+    }
+}
+TEST_CASE(particle_scene_load_discards_old_impact_draws_immediately) {
+    Fixture fixture(true); CHECK_NOT_NULL(fixture.renderer); if(!fixture.renderer) return;
+    auto& world=entity::World::instance();
+    const auto path=(std::filesystem::temp_directory_path()/"ay_particle_empty_scene.ayscene").string();
+    CHECK(entity::saveScene(world,path));
+    auto* floor=world.createSpatialEntity();
+    floor->addComponent<entity::ParticleSurface2DComponent>()->height=.5f;
+    auto effect=burst(1);
+    effect.collision2D.mode=particle::CollisionMode2D::Ground;
+    effect.collision2D.spawnHeight=1; effect.collision2D.fallSpeed=5;
+    emitter(effect);
+    entity::registerEntityParticleSystems();
+    world.updatePresentation(0,1);
+    world.updatePresentation(.2f,1);
+    auto* simulation=dynamic_cast<entity::ParticleSimulationSystem*>(world.findSystemByName("ParticleSimulationSystem"));
+    CHECK(simulation && simulation->impactVisuals().size()==1);
+    fixture.renderer->update(0);
+    CHECK_INT_EQ(fixture.renderer->renderScene().items().size(),1u);
+    CHECK(entity::loadScene(world,path));
+    CHECK(simulation && simulation->impactVisuals().empty());
+    fixture.renderer->update(0);
+    CHECK(fixture.renderer->renderScene().items().empty());
+    world.updatePresentation(0,1);
+    CHECK(simulation && simulation->impactVisuals().empty());
+    std::filesystem::remove(path);
+}
+TEST_CASE(particle_world_birth_uses_presentation_alpha) {
+    Fixture fixture;
+    auto& world=entity::World::instance();
+    auto effect=burst(1); effect.space=particle::Space::World;
+    auto* source=emitter(effect);
+    for(auto* object:world.query<entity::ParticleEmitterComponent>()) {
+        object->transform()->applySimulationPose({5,0,0},{0,0,0,1});
+        object->transform()->applySimulationPose({25,0,0},{0,0,0,1});
+    }
+    entity::registerEntityParticleSystems();
+    for(const float alpha:{0.f,.25f,.75f,1.f}) {
+        source->play();
+        world.updatePresentation(0,alpha);
+        const auto particles=source->runtime->particles();
+        CHECK_INT_EQ(particles.size(),1u);
+        if(!particles.empty()) CHECK_FLOAT_EQ(particles.front().position.x,5.f+20.f*alpha,0.0001f);
+    }
+}
+TEST_CASE(particle_world_budget_reuses_particles_that_expire_this_frame) {
+    Fixture fixture;
+    auto effect=burst(0);
+    effect.rate=2; effect.lifetime={.5f,.5f};
+    auto* source=emitter(effect);
+    entity::ParticleSimulationSystem simulation; simulation.maxParticles=1;
+    for(int frame=0; frame<4; ++frame) {
+        simulation.onUpdate(.5f);
+        CHECK_INT_EQ(simulation.liveParticles,1u);
+        CHECK(source->runtime->droppedBirths()==0);
+    }
+}
+TEST_CASE(particle_inline_autoplay_recovers_after_invalid_authoring) {
+    Fixture fixture;
+    auto* source=emitter(burst(1));
+    entity::ParticleSimulationSystem simulation;
+    simulation.onUpdate(0);
+    CHECK_INT_EQ(simulation.liveParticles,1u);
+    const auto capacity=source->capacity;
+    source->capacity=0;
+    simulation.onUpdate(0);
+    CHECK(!source->error.empty()); CHECK_INT_EQ(simulation.liveParticles,0u);
+    source->capacity=capacity;
+    simulation.onUpdate(0);
+    CHECK(source->error.empty()); CHECK_INT_EQ(simulation.liveParticles,1u);
+}
 TEST_CASE(scene_spatial_gravity_query_drives_3d_cpu_particles) {
     Fixture fixture;
     struct Query final : particle::GravityQuery3D {

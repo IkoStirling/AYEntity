@@ -21,6 +21,25 @@ struct Fixture {
 };
 }
 TEST_SUITE(SpatialEntityTests)
+TEST_CASE(live_entity_enumeration_ignores_retired_runtime_slots) {
+    Fixture f;
+    uint32_t lastId=0;
+    for (int round=0; round<8; ++round) {
+        for (int i=0; i<128; ++i) lastId=f.world.createDataEntity()->getId();
+        f.world.clearEntities();
+    }
+    auto* first=f.world.createDataEntity();
+    auto* middle=f.world.createDataEntity();
+    auto* last=f.world.createSpatialEntity();
+    const auto handle=f.world.getEntityHandle(middle->getId());
+    f.world.destroyEntity(middle);
+    CHECK(first->getId()>lastId);
+    CHECK(f.world.getEntityByHandle(handle)==nullptr);
+    const auto live=f.world.getAllEntities();
+    CHECK(live==std::vector<Entity*>({first,last}));
+    CHECK(live.capacity()<128);
+    CHECK(f.world.queryByNames({"Transform"})==std::vector<Entity*>({last}));
+}
 TEST_CASE(deleting_owned_spatial_siblings_and_renaming_shared_names) {
     Fixture f;
     auto* owner=f.world.createDataEntity();

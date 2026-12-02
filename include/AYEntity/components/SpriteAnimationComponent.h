@@ -44,6 +44,7 @@ struct SpriteAnimationComponent : public IComponent {
     // from reflection and Scene serialization.
     uint32_t currentFrame = 0u;
     uint64_t elapsedMicroseconds = 0u;
+    double fractionalMicroseconds = 0.0;
     bool finished = false;
     bool wasPlaying = false;
 
@@ -93,6 +94,7 @@ struct SpriteAnimationComponent : public IComponent {
     {
         currentFrame = 0u;
         elapsedMicroseconds = 0u;
+        fractionalMicroseconds = 0.0;
         finished = false;
         wasPlaying = false;
     }

@@ -34,7 +34,15 @@ private:
 
 } // namespace
 
-World::World() = default;
+World::World() {
+    _connectedSpaces._ownerCheck.owner = this;
+    _connectedSpaces._ownerCheck.occupied = [](const World& world, SpaceRegionId region) {
+        return std::any_of(world._liveEntityIds.begin(),world._liveEntityIds.end(),[&](uint32_t id) {
+            const auto* entity = world.findEntity(id);
+            return entity && entity->isSpatial() && entity->effectiveSpaceRegion() == region;
+        });
+    };
+}
 
 World::~World() {
     // If this World was still the active redirect target (e.g. Scene deleted
@@ -96,20 +104,22 @@ void World::shutdown() {
     // entity's per-type storages can drop the (id → T*) entry. After
     // detach _world is null and SparseSet._dense would keep a
     // dangling pointer that the next query<T>() dereferences.
-    for (auto& entity : _entities) {
-        if (entity) {
+    for (uint32_t id : _liveEntityIds) {
+        if (auto* entity = findEntity(id)) {
             entity->removeAllComponents();
             entity->onDetachFromWorld();
         }
     }
 
     _entities.clear();
+    _liveEntityIds.clear();
     _entityPool.clear();
     _entityNameMap.clear();
     _componentStorages.clear();
     _systems.clear();
     _connectedSpaces = {};
     _nextEntityId = 1;
+    ++_contentGeneration;
     _initialized = false;
 
     // Shared EntityHandlePool must not be wiped by Scene-owned Worlds —
@@ -176,10 +186,11 @@ void World::updatePresentation(float dt, float interpolationAlpha) {
     updateLane(SystemLane::Bridge, interpolationAlpha);
     updateLane(SystemLane::Present, dt);
 
-    for (auto& entity : _entities) {
-        if (entity && entity->isValid()) {
-            entity->onUpdate(dt);
-        }
+    const auto presenting = _liveEntityIds;
+    const auto generation = _contentGeneration;
+    for (uint32_t id : presenting) {
+        if (_contentGeneration != generation) break;
+        if (auto* entity = findEntity(id); entity && entity->isValid()) entity->onUpdate(dt);
     }
 }
 
@@ -197,19 +208,24 @@ Entity* World::createEntity() {
 }
 
 Entity* World::createEntityInternal() {
-    auto* entity = new Entity();
-    entity->onAttachToWorld(this, _nextEntityId);
-
-    if (_nextEntityId >= _entityPool.size()) {
-        _entityPool.resize(_nextEntityId + 1);
+    const uint32_t entityId = _nextEntityId;
+    auto entity = std::unique_ptr<Entity>(new Entity());
+    if (entityId >= _entityPool.size()) _entityPool.resize(static_cast<size_t>(entityId) + 1);
+    _liveEntityIds.push_back(entityId);
+    try {
+        _entities.push_back(std::move(entity));
+        _entityPool[entityId] = EntityHandlePool::instance().allocateScoped(entityId);
+    } catch (...) {
+        _liveEntityIds.pop_back();
+        if (_entities.size() == entityId) _entities.pop_back();
+        throw;
     }
-    _entityPool[_nextEntityId] = EntityHandlePool::instance().allocateScoped(_nextEntityId);
-    _entities.push_back(std::unique_ptr<Entity>(entity));
-
-    uint32_t entityId = _nextEntityId++;
+    auto* created = _entities.back().get();
+    created->onAttachToWorld(this, entityId);
+    ++_nextEntityId;
     ::printf("[World] Created entity %u\n", entityId);
 
-    return entity;
+    return created;
 }
 
 void World::destroyEntity(Entity* e) {
@@ -218,9 +234,9 @@ void World::destroyEntity(Entity* e) {
     // raw Entity* (EditorPlayRuntime clear* during ~dtor after tests call
     // World::shutdown). Must not touch e when the world is down.
     if (!_initialized || !e) return;
-    const auto existing = std::find_if(_entities.begin(), _entities.end(),
-        [e](const auto& entity) { return entity.get() == e; });
-    if (existing == _entities.end()) return;
+    const auto existing = std::find_if(_liveEntityIds.begin(), _liveEntityIds.end(),
+        [this,e](uint32_t id) { return findEntity(id) == e; });
+    if (existing == _liveEntityIds.end()) return;
     if (!e->isValid()) return;
     std::string error;
     if (!canDestroyEntity(e,&error)) throw std::logic_error(error);
@@ -262,6 +278,7 @@ void World::destroySingleEntity(Entity* e) {
     if (entityIndex < _entities.size()
         && _entities[entityIndex].get() == e) {
         _entities[entityIndex].reset();
+        _liveEntityIds.erase(std::lower_bound(_liveEntityIds.begin(),_liveEntityIds.end(),id));
     }
 
     ::printf("[World] Destroyed entity %u\n", id);
@@ -281,18 +298,17 @@ Entity* World::findEntity(uint32_t id) const {
 
 std::vector<Entity*> World::getAllEntities() const {
     std::vector<Entity*> result;
-    result.reserve(_entities.size());
-    for (auto& entity : _entities) {
-        if (entity && entity->isValid()) {
-            result.push_back(entity.get());
-        }
+    result.reserve(_liveEntityIds.size());
+    for (uint32_t id : _liveEntityIds) {
+        if (auto* entity = findEntity(id); entity && entity->isValid()) result.push_back(entity);
     }
     return result;
 }
 
 std::vector<Entity*> World::queryByNames(const std::vector<const char*>& componentNames) {
     std::vector<Entity*> result;
-    for (auto& entity : _entities) {
+    for (uint32_t id : _liveEntityIds) {
+        auto* entity = findEntity(id);
         if (!entity || !entity->isValid()) continue;
         bool match = true;
         for (const char* name : componentNames) {
@@ -302,7 +318,7 @@ std::vector<Entity*> World::queryByNames(const std::vector<const char*>& compone
             }
         }
         if (match) {
-            result.push_back(entity.get());
+            result.push_back(entity);
         }
     }
     return result;

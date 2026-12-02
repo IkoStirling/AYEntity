@@ -60,6 +60,19 @@ void checkRect(const SpriteComponent& sprite,
 
 TEST_SUITE(AYEntitySpriteAnimation)
 
+TEST_CASE(equal_time_loops_keep_submicrosecond_deltas) {
+    AnimationFixture fixture;
+    fixture.animation->columns=10;
+    fixture.animation->rows=1;
+    fixture.animation->frameCount=10;
+    for (const int hz : {30,60,125,144}) {
+        fixture.animation->restart();
+        for (int frame=0; frame<hz; ++frame) fixture.system.onUpdate(1.f/hz);
+        CHECK_INT_EQ(fixture.animation->currentFrame,0u);
+        CHECK_FLOAT_EQ(fixture.sprite->sourceRectMin.x,0.f,0.f);
+    }
+}
+
 TEST_CASE(grid_frames_advance_left_to_right_then_top_to_bottom)
 {
     AnimationFixture fixture;

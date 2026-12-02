@@ -65,6 +65,7 @@ void ParticleEmitterComponent::setEffect(const particle::ParticleEffect& e) {
     else propertySources="invalid";
 }
 bool ParticleEmitterComponent::prepare() {
+    const bool recovering=!error.empty();
     auto next=effect();
     if(!particle::decodeParticleExtensions(propertySources,next,&error)) { if(runtime)runtime->stop(true);return false; }
     if (backend<0 || backend>2 || dimension<0 || dimension>1 || shape<0 || shape>4 || simulationSpace<0 || simulationSpace>1 || blend<0 || blend>1 || !next.validate(&error)) {
@@ -76,19 +77,22 @@ bool ParticleEmitterComponent::prepare() {
         runtime=std::make_unique<particle::ParticleInstance>(next);
         if (autoPlay) { runtime->play(); playback.play(); }
         else playback.stop(true);
-    }
+    } else if(recovering && autoPlay) { runtime->play(); playback.play(); }
     error.clear(); return true;
 }
 bool ParticleEffectComponent::prepare(const particle::EffectAsset& asset) {
     if(backend<0||backend>3) { error="Invalid particle backend"; if(runtime) runtime->stop(true); return false; }
     const bool recovering=!error.empty();
     if(!asset.validate(&error)) { if(runtime) runtime->stop(true); return false; }
+    const bool pending=!runtime && playback.revision!=0;
     if(!runtime || !(runtime->asset()==asset)) {
         runtime=std::make_unique<particle::EffectInstance>(asset);
-        if(autoPlay) { runtime->play(); playback.play(); }
+        if(pending) {
+            if(playback.playing) runtime->play();
+            if(playback.paused) runtime->pause();
+        } else if(autoPlay) { runtime->play(); playback.play(); }
         else playback.stop(true);
-    }
-    if(recovering && autoPlay) { runtime->play(); playback.play(); }
+    } else if(recovering && autoPlay) { runtime->play(); playback.play(); }
     error.clear(); return true;
 }
 ComponentRegistryResult registerEntityParticleComponents(ComponentRegistry& registry) {

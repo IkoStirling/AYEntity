@@ -118,19 +118,20 @@ bool World::canDestroyEntity(const Entity* entity, std::string* error) const {
 }
 void World::clearEntities() {
     if (_deterministicOwner) throw std::logic_error("Cannot clear a session-owned World");
-    for (auto& entity : _entities) if (entity) {
-        const auto id = entity->getId();
+    for (uint32_t id : _liveEntityIds) if (auto* entity = findEntity(id)) {
         entity->removeAllComponents(); entity->onDetachFromWorld();
         if (id < _entityPool.size()) EntityHandlePool::instance().release(_entityPool[id]);
     }
     _entities.clear(); _entityNameMap.clear();
+    _liveEntityIds.clear();
     _connectedSpaces = {};
     // Preserve monotonically issued runtime IDs and vector indexing after a scene reload.
     _entities.resize(_nextEntityId - 1);
+    ++_contentGeneration;
 }
 Entity* World::findEntityByPersistentId(const std::string& id) const {
-    for (const auto& entity : _entities)
-        if (entity && entity->persistentId() == id) return entity.get();
+    for (uint32_t runtimeId : _liveEntityIds)
+        if (auto* entity = findEntity(runtimeId); entity && entity->persistentId() == id) return entity;
     return nullptr;
 }
 bool Entity::restorePersistentId(const std::string& id) {

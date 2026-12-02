@@ -11,6 +11,7 @@
 
 namespace ayt::entity {
 
+class World;
 using SpaceRegionId = uint32_t;
 using SpacePortalId = uint64_t;
 
@@ -75,6 +76,7 @@ using SpaceRayQuery = std::function<std::optional<SpaceLocalHit>(
 class ConnectedSpaces {
 public:
     bool addRegion(SpaceRegionId id);
+    /// In a World-owned graph, an occupied region cannot be removed.
     bool removeRegion(SpaceRegionId id);
     bool setPortal(const SpacePortal& portal);
     bool removePortal(SpacePortalId id);
@@ -103,8 +105,18 @@ public:
                         uint32_t maxHops, const SpaceRayQuery& query) const;
 
 private:
+    friend class World;
     std::vector<SpaceRegionId> _regions;
     std::vector<SpacePortal> _portals;
+    // Binding belongs to this graph instance. Topology snapshots remain standalone.
+    struct OwnerCheck {
+        OwnerCheck() = default;
+        OwnerCheck(const OwnerCheck&) noexcept {}
+        OwnerCheck& operator=(const OwnerCheck&) noexcept { return *this; }
+        const World* owner = nullptr;
+        bool (*occupied)(const World&, SpaceRegionId) = nullptr;
+    };
+    OwnerCheck _ownerCheck;
 };
 
 } // namespace ayt::entity

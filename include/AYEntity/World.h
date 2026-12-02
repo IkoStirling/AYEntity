@@ -90,9 +90,12 @@ public:
     void destroyEntity(Entity* e);
     /// Bulk scene replacement; no outside entities survive, so no attachment conversion is needed.
     void clearEntities();
+    /// Changes on bulk replacement and shutdown. Presentation caches can discard prior content.
+    uint64_t contentGeneration() const noexcept { return _contentGeneration; }
     /// Find the most recently named live entity with this name.
     Entity* findEntity(const char* name) const;
     Entity* findEntity(uint32_t id) const;
+    /// Enumerates live entities in increasing runtime ID order.
     std::vector<Entity*> getAllEntities() const;
 
     template<typename... T>
@@ -167,6 +170,8 @@ private:
     bool _initialized = false;
     float _presentationAlpha = 1.f;
     ConnectedSpaces _connectedSpaces;
+    std::vector<uint32_t> _liveEntityIds;
+    uint64_t _contentGeneration = 1;
 
     friend class Entity;
     // AYScene PR-1: Scene::Impl owns independent World instances to avoid

@@ -24,6 +24,28 @@ ConnectedSpaces pair() {
 }
 
 TEST_SUITE(ConnectedSpacesTests)
+TEST_CASE(world_removal_preserves_occupied_region_and_portals) {
+    auto& world=World::processWorld();
+    world.shutdown();
+    world.initialize();
+    CHECK(registerEntityCoreComponents(ComponentRegistry::instance()));
+    world.connectedSpaces()=pair();
+    auto* actor=world.createSpatialEntity();
+    actor->transform()->position={0,0,1};
+    CHECK(actor->setSpaceRegion(1));
+    CHECK_FALSE(world.connectedSpaces().removeRegion(1));
+    CHECK(world.connectedSpaces().containsRegion(1));
+    CHECK(world.connectedSpaces().portal(9)!=nullptr);
+    auto copy=world.connectedSpaces();
+    CHECK(copy.removeRegion(1));
+    SpaceTraversal moved;
+    math::FVector3 velocity;
+    CHECK(moveSpatialEntityAcrossSpaces(*actor,{0,0,-2},velocity,2,moved));
+    CHECK(moved.state.region==2);
+    CHECK(world.connectedSpaces().removeRegion(1));
+    CHECK(world.connectedSpaces().portal(9)==nullptr);
+    world.shutdown();
+}
 TEST_CASE(regions_and_portals_validate_before_mutation) {
     ConnectedSpaces spaces;
     CHECK_FALSE(spaces.addRegion(0));

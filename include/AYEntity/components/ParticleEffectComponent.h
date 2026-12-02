@@ -24,7 +24,8 @@ struct ParticleEffectComponent : IComponent {
     ParticleEffectComponent() { autoPlay=true; layer=sortingKey=0; backend=3; }
     /// Apply a validated snapshot. Identical values preserve playback.
     bool prepare(const particle::EffectAsset& asset);
-    void play() { if(runtime) { runtime->play(); playback.play(); } }
+    /// A play request made before the asset is ready is applied on first preparation.
+    void play() { if(runtime) runtime->play(); playback.play(); }
     void pause() { if(runtime) runtime->pause(); playback.pause(); }
     void resume() { if(runtime) runtime->resume(); playback.resume(); }
     void stop(bool clear=false) { if(runtime) runtime->stop(clear); playback.stop(clear); }

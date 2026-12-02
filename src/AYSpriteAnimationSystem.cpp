@@ -57,12 +57,15 @@ void applyFrame(const SpriteAnimationComponent& animation,
         static_cast<float>(row + 1u) * height};
 }
 
-uint64_t deltaMicroseconds(float dt) noexcept
+uint64_t deltaMicroseconds(float dt, double& remainder) noexcept
 {
     if (!std::isfinite(dt) || dt <= 0.0f) return 0u;
     constexpr double maxSeconds = 3600.0;
     const double seconds = std::min(static_cast<double>(dt), maxSeconds);
-    return static_cast<uint64_t>(std::llround(seconds * 1000000.0));
+    const double total = seconds * 1000000.0 + remainder;
+    const auto whole = static_cast<uint64_t>(std::floor(total + 0.5));
+    remainder = total - static_cast<double>(whole);
+    return whole;
 }
 
 void advanceAnimation(SpriteAnimationComponent& animation,
@@ -87,7 +90,7 @@ void advanceAnimation(SpriteAnimationComponent& animation,
     animation.wasPlaying = true;
 
     if (!animation.finished) {
-        const uint64_t delta = deltaMicroseconds(dt);
+        const uint64_t delta = deltaMicroseconds(dt, animation.fractionalMicroseconds);
         const uint64_t duration = static_cast<uint64_t>(
             std::max(animation.frameDurationMs, 1)) * 1000u;
         const uint64_t room = (std::numeric_limits<uint64_t>::max)()
@@ -102,6 +105,7 @@ void advanceAnimation(SpriteAnimationComponent& animation,
                 if (target >= count - 1u) {
                     animation.currentFrame = count - 1u;
                     animation.elapsedMicroseconds = 0u;
+                    animation.fractionalMicroseconds = 0.0;
                     animation.finished = true;
                 } else {
                     animation.currentFrame = static_cast<uint32_t>(target);

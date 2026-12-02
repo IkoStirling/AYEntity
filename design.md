@@ -90,6 +90,8 @@ World 持有 `ConnectedSpaces`，区域与有方向门均用稳定非零 ID。�
 
 Spatial Entity 的区域是固有属性；零表示旧版未分区世界，子节点可继承空间父区域。
 跨区域父子挂接不作为可支持的拓扑关系；区域设置与层级编辑应在静止边界协调。
+World 的图在区域仍被 Spatial Entity 直接引用或继承时拒绝 `removeRegion`，区域和门户均保留。
+复制出的独立拓扑按它自己的区域和门户处理删除。
 `moveSpatialEntityAcrossSpaces` 只允许根实体和非物理权威运动，拒绝物理权威刚体；
 实体与速度仅在成功时变更。物理适配器用每区域 `IPhysicsQuery` 和层掩码隔离命中，
 不假定所有区域可由一个未过滤的 Jolt World 正确表达。
@@ -1578,6 +1580,10 @@ Ground 查询返回落点上方出生高度以内的最高表面；Sweep 查询�
 首先进入的 `solid` 矩形。场景查询对象仅在本帧粒子更新期间存活，粒子
 运行时只保存选中的高度和标签，不持有 Entity 或组件指针。命中光斑由
 表现系统持有，最多 256 个，同时每个粒子实例每帧最多报告 256 次命中。
+Sweep 接受恰好在帧末进入矩形的接触。世界空间出生与局部空间绘制均使用
+当前 World 的呈现插值系数。CPU 粒子在推进已有存量后使用剩余生存额度。
+`loadScene` 批量替换实体后，上一场景的命中光斑立即退出绘制。
+组合资源首次准备时应用此前收到的显式 `play()`，恢复合法字段可重启自动播放的内联发射器。
 
 这些区域与物理碰撞体分离，运行在可变表现帧；其命中事件不驱动确定性
 Gameplay。当前矩形只使用 Transform 平移，不使用旋转或缩放。俯视模式
@@ -3707,3 +3713,7 @@ atlas texture changes. Extra layers on external grid tilemaps use the same
 visibility, animation and tint rules as the base layer. Point-sampled tilemaps
 and sprites preserve the authored UV bounds. WorldLit tilemap shadows preserve
 mirrored cell order, and their 16-bit batches can address vertex 65535.
+
+Grid Sprite animations carry the remainder of the microsecond conversion across
+presentation updates. Pause retains that remainder. Restart, configuration
+changes and once-mode completion reset the grid clock.

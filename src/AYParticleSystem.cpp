@@ -11,7 +11,6 @@
 #include <AYEntity/components/TransformComponent.h>
 #include <AYParticle/ParticleGeometry.h>
 #include <AYRenderer/RendererSubSystem.h>
-#include <AYGameLoop.h>
 #include <AYMath/MathTransform.h>
 #include <algorithm>
 #include <cmath>
@@ -82,21 +81,21 @@ public:
         const auto delta=to-from;
         for(const auto& s:surfaces) {
             if(!s.solid || !(s.mask&mask)) continue;
-            if(from.x>=s.left&&from.x<=s.right&&from.y>=s.bottom&&from.y<=s.top) continue;
-            float enter=0,leave=1;
+            if(from.x>s.left&&from.x<s.right&&from.y>s.bottom&&from.y<s.top) continue;
+            float enter=0,leave=std::numeric_limits<float>::infinity();
             particle::Vec3 normal{};
             const auto slab=[&](float start,float move,float low,float high,particle::Vec3 lowNormal,particle::Vec3 highNormal) {
                 if(std::fabs(move)<0.000001f) return start>=low&&start<=high;
                 float first=(low-start)/move,second=(high-start)/move;
                 auto firstNormal=lowNormal;
                 if(first>second){std::swap(first,second);firstNormal=highNormal;}
-                if(first>enter){enter=first;normal=firstNormal;}
+                if(first>=enter){enter=first;normal=firstNormal;}
                 leave=std::min(leave,second);
                 return enter<=leave;
             };
             if(!slab(from.x,delta.x,s.left,s.right,{-1,0,0},{1,0,0})
                 ||!slab(from.y,delta.y,s.bottom,s.top,{0,-1,0},{0,1,0})
-                ||enter<0||enter>1||enter>=leave|| (found&&enter>=hit.fraction)) continue;
+                ||enter>1||enter>=leave||normal==particle::Vec3{}|| (found&&enter>=hit.fraction)) continue;
             hit.position=from+delta*enter;hit.normal=normal;hit.fraction=enter;
             hit.height=s.height;hit.surfaceTag=s.tag;found=true;
         }
@@ -104,8 +103,19 @@ public:
     }
 };
 }
+const std::deque<ParticleSimulationSystem::ImpactVisual>& ParticleSimulationSystem::impactVisuals() const noexcept {
+    static const std::deque<ImpactVisual> empty;
+    const auto& world=World::instance();
+    return _impactWorld==&world && _impactGeneration==world.contentGeneration() ? _impactVisuals : empty;
+}
 void ParticleSimulationSystem::onUpdate(float dt) {
     auto& world=World::instance();
+    if(_impactWorld!=&world || _impactGeneration!=world.contentGeneration()) {
+        _impactVisuals.clear();
+        _impactWorld=&world;
+        _impactGeneration=world.contentGeneration();
+    }
+    const float alpha=world.presentationInterpolationAlpha();
     const SceneParticleCollision2D collision(world);
     for(auto& visual:_impactVisuals) visual.instance.update(dt,visual.pose);
     std::erase_if(_impactVisuals,[](const ImpactVisual& visual){return visual.instance.finished();});
@@ -187,16 +197,13 @@ void ParticleSimulationSystem::onUpdate(float dt) {
         auto* emitter=entity->getComponent<ParticleEmitterComponent>();
         if (!emitter->runtime || !emitter->error.empty()) continue;
         if(emitter->usingGpu) {
-            gpu->update(emitter->playback.identity,dt,poseOf(*entity,
-                game::GameLoop::instance().getInterpolationFactor()),emitter->playback); continue;
+            gpu->update(emitter->playback.identity,dt,poseOf(*entity,alpha),emitter->playback); continue;
         }
         const size_t before=emitter->runtime->particles().size();
         // Budget includes every other emitter's still-live particles.
         used-=before;
         const auto allowed=used+reserved<maxParticles ? static_cast<uint32_t>(maxParticles-used-reserved) : 0;
-        emitter->runtime->update(dt,poseOf(*entity,
-            game::GameLoop::instance().getInterpolationFactor()),
-            allowed>before ? allowed-static_cast<uint32_t>(before) : 0,&collision,_gravityQuery);
+        emitter->runtime->update(dt,poseOf(*entity,alpha),allowed,&collision,_gravityQuery,allowed);
         collectImpacts(*emitter->runtime,emitter->layer,emitter->sortingKey);
         used+=emitter->runtime->particles().size();
     }
@@ -204,14 +211,11 @@ void ParticleSimulationSystem::onUpdate(float dt) {
         auto* effect=entity->getComponent<ParticleEffectComponent>();
         if(!effect->runtime || !effect->error.empty()) continue;
         if(effect->usingGpu) {
-            gpu->update(effect->playback.identity,dt,poseOf(*entity,
-                game::GameLoop::instance().getInterpolationFactor()),effect->playback); continue;
+            gpu->update(effect->playback.identity,dt,poseOf(*entity,alpha),effect->playback); continue;
         }
         const size_t before=effect->runtime->liveParticles(); used-=before;
         const auto allowed=used+reserved<maxParticles ? static_cast<uint32_t>(maxParticles-used-reserved) : 0;
-        effect->runtime->update(dt,poseOf(*entity,
-            game::GameLoop::instance().getInterpolationFactor()),
-            allowed>before ? allowed-static_cast<uint32_t>(before) : 0,&collision,_gravityQuery);
+        effect->runtime->update(dt,poseOf(*entity,alpha),allowed,&collision,_gravityQuery,allowed);
         for(const auto& child:effect->runtime->instances())
             collectImpacts(child,effect->layer,effect->sortingKey);
         used+=effect->runtime->liveParticles();
@@ -245,7 +249,7 @@ void ParticleRenderSystem::buildRenderScene(render::RenderScene& scene) {
     const bool have3D=renderer.mainCameraMatrices(view,projection);
     const auto eye=renderer.mainCameraPosition();
     const particle::Vec3 cameraPosition{eye.x,eye.y,eye.z};
-    const float alpha=game::GameLoop::instance().getInterpolationFactor();
+    const float alpha=World::instance().presentationInterpolationAlpha();
     auto camera=scene.overlayCamera2D();
     // The editor applies its viewport override after scene builders; cull against it now.
     (void)subsystem->overlayCamera2DOverride(camera);

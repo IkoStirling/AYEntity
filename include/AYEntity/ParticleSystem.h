@@ -7,6 +7,7 @@
 #include <memory>
 namespace ayt::entity {
 class ParticleGpuState;
+class World;
 /// Presentation-only visual simulation. A world's default live budget is 100000 particles.
 class ParticleSimulationSystem : public ISystem {
 public:
@@ -19,7 +20,7 @@ public:
         particle::Pose pose;
         int32_t layer=0,sortingKey=0;
     };
-    const std::deque<ImpactVisual>& impactVisuals() const noexcept { return _impactVisuals; }
+    const std::deque<ImpactVisual>& impactVisuals() const noexcept;
     const char* getName() const override { return "ParticleSimulationSystem"; }
     /// Optional world-space gravity for CPU 3D particles. Caller owns query;
     /// clear it before destroying the provider. GPU emitters fall back to CPU.
@@ -29,6 +30,8 @@ public:
 private:
     const particle::GravityQuery3D* _gravityQuery=nullptr;
     std::deque<ImpactVisual> _impactVisuals;
+    const World* _impactWorld=nullptr;
+    uint64_t _impactGeneration=0;
 };
 class ParticleRenderSystem : public ISystem {
 public:

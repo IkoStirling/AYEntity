@@ -205,6 +205,7 @@ AYEditor 隐藏窗口测试验证；两者的证据边界分别记录。
 `clearEntities` 用于整体替换 Scene，不保留外部节点。名称不是关系键：运行期同 World
 句柄校验版本，Scene schema5 保存独立 persistentId、kind、owner、spatialParent 与 spatial 对象。
 `findEntity(name)` 优先返回最近设置该名称的存活实体。该实体改名或移除后，查找恢复到其他同名实体。
+`getAllEntities()` 与名称查询按递增运行期 ID 枚举存活实体。呈现遍历按同一顺序访问，已清理的历史 ID 不参与每帧遍历和结果预分配。
 旧 schema1..4 的显式/迁移 Transform 升级为空间属性；其余实体为数据。
 加载先创建全部实体，再恢复关系；重复身份、未知类型、悬空或循环关系失败并走既有回滚。
 

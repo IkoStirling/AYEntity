@@ -67,6 +67,7 @@ bool ConnectedSpaces::addRegion(SpaceRegionId id) {
 bool ConnectedSpaces::removeRegion(SpaceRegionId id) {
     const auto found = std::find(_regions.begin(), _regions.end(), id);
     if (found == _regions.end()) return false;
+    if (_ownerCheck.occupied && _ownerCheck.occupied(*_ownerCheck.owner,id)) return false;
     _regions.erase(found);
     std::erase_if(_portals, [id](const SpacePortal& p) {
         return p.source == id || p.destination == id;
