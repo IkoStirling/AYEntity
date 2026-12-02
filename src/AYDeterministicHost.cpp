@@ -273,7 +273,8 @@ bool DeterministicHostController::stop() {
 }
 bool DeterministicHostController::restartCurrent() {
     auto& p = *_impl; if (!p.host || p.dispatching) return false;
-    p.manualPause = true; p.host->gameLoop().pause(); (void)p.close();
+    p.manualPause = true; p.host->gameLoop().pause();
+    if (!p.close()) return false;
     p.resolved = false; p.state = DetHostState::Stopped;
     return p.sync(World::instance());
 }

@@ -68,6 +68,8 @@ public:
     /// Stop controlled Sim and seal a healthy recording; ordinary fallback needs disconnect.
     bool stop();
     /// Select/configure a fresh current Scene while paused; Record needs a fresh output path.
+    /// Finish the current recording before selecting the scene again.
+    /// Publication failure preserves the fault and skips scene selection.
     bool restartCurrent();
     void pause();
     /// Faulted/stopped/completed sessions cannot silently resume; recover/restart first.

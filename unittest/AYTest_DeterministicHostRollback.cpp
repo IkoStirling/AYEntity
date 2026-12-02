@@ -1,6 +1,8 @@
 #include "DetHostFixture.h"
 #include <AYTest.h>
 #include <chrono>
+#include <cstdio>
+#include <fstream>
 using namespace dethost_test;
 namespace {
 DetRollbackNetworkConfig config(unsigned member=1,unsigned delay=0) {
@@ -62,6 +64,54 @@ TEST_CASE(archive_options_require_rollback_record_mode) {
         r.rollbackArchive=DetRollbackReplayArchiveOptions{};CHECK_FALSE(f.bind(r));}
     Fixture f;auto r=Fixture::recipe(DetHostMode::Record,path("archive-no-rollback.rpl"));
     r.rollbackArchive=DetRollbackReplayArchiveOptions{};CHECK_FALSE(f.bind(r));
+}
+TEST_CASE(restart_keeps_archive_publication_failure_until_explicit_retry) {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("host-restart-archive-" + std::to_string(stamp));
+    CHECK(std::filesystem::create_directory(directory));
+    {
+        Fixture fixture;
+        unsigned selections = 0;
+        const auto bound = fixture.controller.bind(fixture.host, {
+            [&](const auto&) -> std::optional<DetHostedSceneRecipe> {
+                const char* file = ++selections == 1 ? "first.rpi" : "second.rpi";
+                auto recipe = Fixture::recipe(DetHostMode::Record, (directory / file).string());
+                DetRollbackNetworkConfig network;
+                network.sessionId = 7;
+                network.localMember = network.recoveryMember = 1;
+                recipe.rollback = network;
+                recipe.rollbackArchive = DetRollbackReplayArchiveOptions{};
+                return recipe;
+            }});
+        CHECK(bound);
+        if (!bound) std::fprintf(stderr, "Archive test binding failed: %s\n",
+                                 fixture.controller.error().c_str());
+        if (bound) {
+            const auto first = fixture.controller.recordingPath();
+            {
+                std::ofstream occupied(first);
+                occupied << "Occupied after the archive opened";
+                CHECK(bool(occupied));
+            }
+            CHECK_FALSE(fixture.controller.restartCurrent());
+            CHECK(fixture.controller.state() == DetHostState::Faulted);
+            CHECK(fixture.controller.error().find("Archive destination appeared") != std::string::npos);
+            CHECK(std::filesystem::exists(first + ".partial"));
+            CHECK(selections == 1);
+            fixture.frame(0);
+            CHECK(fixture.controller.state() == DetHostState::Faulted);
+            CHECK(selections == 1);
+
+            CHECK(fixture.controller.restartCurrent());
+            CHECK(fixture.controller.state() == DetHostState::Running);
+            CHECK(selections == 2);
+            CHECK(fixture.controller.recordingPath() != first);
+            CHECK(fixture.controller.stop());
+        }
+    }
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
 }
 TEST_CASE(host_exposes_recovered_source_status_separately_from_playback_completion) {
     const auto directory=std::filesystem::temp_directory_path()/("host-recovered-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
