@@ -322,6 +322,19 @@ void SkinnedMeshRenderSystem::buildSkinnedScene(ayt::render::RenderScene& scene)
         const ayt::math::Float4x4 worldM =
             e->worldMatrix(interpolationAlpha);
 
+        const auto* skinMatrices = skel->skinMatrices;
+        std::shared_ptr<std::vector<ayt::math::Float4x4>> meshSkinMatrices;
+        const auto& meshToSkeleton = meshSubmission->snapshot->meshToSkeletonBind;
+        if (meshToSkeleton && skel->loaded && skinMatrices != nullptr && skel->jointCount > 0u) {
+            const auto skeletonToMesh = meshToSkeleton->inverse();
+            meshSkinMatrices = std::make_shared<std::vector<ayt::math::Float4x4>>();
+            meshSkinMatrices->reserve(skel->jointCount);
+            for (uint32_t joint = 0; joint < skel->jointCount; ++joint) {
+                meshSkinMatrices->push_back(skeletonToMesh * skinMatrices[joint] * *meshToSkeleton);
+            }
+            skinMatrices = meshSkinMatrices->data();
+        }
+
         bool submittedSubmesh = false;
         uint32_t submeshOrdinal = 0;
         for (const CachedSubmeshSubmission& submesh : meshSubmission->submeshes) {
@@ -347,7 +360,7 @@ void SkinnedMeshRenderSystem::buildSkinnedScene(ayt::render::RenderScene& scene)
             item.sortKey = transparentDistanceSortKey(
                 submesh.localCenter, worldM, cameraPosition);
             if (skel->loaded && skel->skinMatrices != nullptr && skel->jointCount > 0u) {
-                item.boneMatrices = skel->skinMatrices;
+                item.boneMatrices = skinMatrices;
                 item.skeletonJointCount = skel->jointCount;
                 if (!submesh.bonePalette.empty()) {
                     item.boneRemap = submesh.bonePalette.data();
@@ -369,7 +382,7 @@ void SkinnedMeshRenderSystem::buildSkinnedScene(ayt::render::RenderScene& scene)
                     item.skeletonJointCount = 0u;
                 }
             }
-            scene.add(item);
+            scene.add(item, meshSkinMatrices);
             ++submitted;
             submittedSubmesh = true;
             if (_diagnosticLog && _diagnosticSolid && submeshOrdinal < 3) {
