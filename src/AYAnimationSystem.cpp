@@ -305,7 +305,8 @@ void AnimationSystem::onUpdate(float dt)
                 continue;
             }
             auto skelRes = ayt::resource::ResourceManager::instance()
-                              .load<ayt::resource::ISkeleton>(skel->skeletonPath);
+                              .load<ayt::resource::ISkeleton>(
+                                  ayt::resource::resolveAssetPath({}, skel->skeletonPath));
             if (!skelRes || skelRes->getBoneCount() == 0) {
                 std::fprintf(stderr,
                              "[AnimationSystem] loadSkeleton('%s') failed\n",
@@ -431,7 +432,8 @@ void AnimationSystem::onUpdate(float dt)
         // Lazy-load the base clip if not cached.
         if (_clipCache.find(anim->clipPath) == _clipCache.end()) {
             auto animRes = ayt::resource::ResourceManager::instance()
-                              .load<ayt::resource::IAnimation>(anim->clipPath);
+                              .load<ayt::resource::IAnimation>(
+                                  ayt::resource::resolveAssetPath({}, anim->clipPath));
             if (!animRes) {
                 std::fprintf(stderr,
                              "[AnimationSystem] loadAnimation('%s') failed\n",

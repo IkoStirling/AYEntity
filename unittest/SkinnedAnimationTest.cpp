@@ -33,11 +33,15 @@
 #include <AYMath/MathTypes.h>
 #include <AYTest.h>
 #include <AYResource/ResourceManager.h>   // P1.7 — for trimCache() test
+#include <AYResource/AssetPath.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 
 using namespace ayt::entity;
@@ -130,6 +134,57 @@ void buildRotationClip(ayt::resource::Animation& out)
 } // namespace
 
 TEST_SUITE(SkinnedAnimationTests)
+
+TEST_CASE(skeleton_and_clip_load_from_the_project_asset_root)
+{
+    namespace fs = std::filesystem;
+    struct Fixture {
+        fs::path root = fs::temp_directory_path() / ("ay-skinned-path-"
+            + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::vector<std::string> previousRoots = ayt::resource::assetRoots();
+        ~Fixture() {
+            ayt::resource::setAssetRoots(previousRoots);
+            std::error_code ignored;
+            fs::remove_all(root, ignored);
+        }
+        bool write(const char* path, const std::vector<std::uint8_t>& bytes) const {
+            const auto file = root / path;
+            fs::create_directories(file.parent_path());
+            std::ofstream stream(file, std::ios::binary);
+            stream.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            return static_cast<bool>(stream);
+        }
+    } fixture;
+    ayt::resource::Skeleton sourceSkeleton;
+    ayt::resource::Animation sourceClip;
+    buildFourBoneSkeleton(sourceSkeleton);
+    buildRotationClip(sourceClip);
+    std::vector<std::uint8_t> bytes;
+    CHECK(sourceSkeleton.saveToBinary(bytes));
+    CHECK(fixture.write("skeletons/root.skl", bytes));
+    CHECK(sourceClip.saveToBinary(bytes));
+    CHECK(fixture.write("animations/root.anm", bytes));
+    ayt::resource::setAssetRoot(fixture.root.string());
+
+    auto& world = World::instance();
+    auto* entity = world.createSpatialEntity();
+    auto* mesh = entity->addComponent<MeshComponent>();
+    auto* skeleton = entity->addComponent<SkeletonComponent>();
+    auto* animation = entity->addComponent<AnimationComponent>();
+    mesh->skinned = true;
+    skeleton->skeletonPath = "skeletons/root.skl";
+    animation->clipPath = "animations/root.anm";
+    animation->looping = false;
+
+    AnimationSystem system;
+    system.onUpdate(1.0f);
+    CHECK(skeleton->jointCount == 4);
+    CHECK(skeleton->skinMatrices != nullptr);
+    if (skeleton->skinMatrices != nullptr) {
+        CHECK(skeleton->skinMatrices[0].row[0].x < .9f);
+    }
+    world.destroyEntity(entity);
+}
 
 // Phase 1 E-04 + AN-03 acceptance: the AnimationSystem tick path
 // runs end-to-end on a manually-constructed skeleton + animation

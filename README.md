@@ -293,6 +293,12 @@ Sprite/Tilemap 美术和碰撞区域需要分别配置。当前仅支持轴对�
 并在启用时显示短暂光斑。`AYEntity_ParticleTests` 和
 `AYEntity_ParticleCollisionSmoke` 覆盖场景装载、落点选择及扫掠命中。
 
+## 骨骼动画资源路径
+
+场景中的 `SkeletonComponent::skeletonPath` 和 `AnimationComponent::clipPath`
+可使用相对已挂载资产根的路径。AnimationSystem 在延迟加载时解析它们，
+绝对路径仍可用于独立工具或测试夹具。
+
 ## 2D Sprite 序列帧
 
 SceneOverlay Sprite 的 `samplingQuality` 可选 0 普通线性、1 Retro AA、2 最近邻。
