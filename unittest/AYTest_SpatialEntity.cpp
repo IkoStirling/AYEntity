@@ -132,6 +132,37 @@ TEST_CASE(ownership_and_attachment_have_independent_lifetimes) {
     CHECK_FLOAT_EQ(attached->transform()->position.x,10,1e-5f);
     CHECK(attached->owner() == nullptr);
 }
+TEST_CASE(world_space_edits_respect_a_small_invertible_parent) {
+    Fixture fixture;
+    auto* parent = fixture.world.createSpatialEntity();
+    auto* child = fixture.world.createSpatialEntity();
+    parent->transform()->position = {10, 0, 0};
+    parent->transform()->rotation = ayt::math::FQuaternion::fromEulerAngles({.2f, .3f, .4f});
+    const ayt::math::FVector3 target{12, 4, -2};
+    const ayt::math::FQuaternion rotation{0, 0, 0, 1};
+    const auto checkTarget = [&] {
+        ayt::math::FVector3 worldPosition;
+        ayt::math::FQuaternion worldRotation;
+        CHECK(child->worldPose(worldPosition, worldRotation));
+        CHECK_FLOAT_EQ(worldPosition.x, target.x, .0001f);
+        CHECK_FLOAT_EQ(worldPosition.y, target.y, .0001f);
+        CHECK_FLOAT_EQ(worldPosition.z, target.z, .0001f);
+    };
+    for (const float scale : {1.f, .02f, .005f}) {
+        parent->transform()->scale = {scale, scale, scale};
+        CHECK(child->setSpatialParent(parent));
+        CHECK(child->setWorldPose(target, rotation));
+        checkTarget();
+        const auto worldMatrix = ayt::math::translate(target.x, target.y, target.z);
+        CHECK(child->setWorldMatrix(worldMatrix));
+        checkTarget();
+        CHECK(child->setSpatialParent(nullptr, ReparentMode::KeepWorld));
+        CHECK(child->setSpatialParent(parent, ReparentMode::KeepWorld));
+        checkTarget();
+        CHECK(child->setSpatialParent(nullptr, ReparentMode::KeepWorld));
+    }
+}
+
 TEST_CASE(scene_roundtrip_restores_types_identity_and_forward_relations) {
     Fixture f;
     CHECK(f.world.connectedSpaces().addRegion(1));

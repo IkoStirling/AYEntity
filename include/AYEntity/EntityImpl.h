@@ -87,7 +87,8 @@ public:
     /// Position plus scale-free orientation, useful for cameras and physics.
     bool worldPose(math::FVector3& position, math::FQuaternion& rotation,
                    float interpolationAlpha = 1.0f) const;
-    /// Checked world-to-local conversion; rejects singular/sheared local TRS.
+    /// Checked world-to-local conversion through the parent's invertible TRS.
+    /// Singular/sheared local transforms fail before changing the pose.
     bool setWorldMatrix(const math::Float4x4& matrix, std::string* error = nullptr);
     /// Presentation world pose converted through the parent's sampled pose. Preserves local scale.
     /// Rejects invalid/singular/sheared parent poses without writing; orientation ignores scale.

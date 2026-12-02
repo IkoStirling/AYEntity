@@ -65,6 +65,16 @@ bool localTrs(const math::Float4x4& matrix, Transform& out) {
         if (std::fabs(rebuilt.ptr()[i] - matrix.ptr()[i]) > 1e-4f * std::max(1.f, std::fabs(matrix.ptr()[i]))) return false;
     return true;
 }
+bool inverseLocalTrs(const math::Float4x4& matrix, math::Float4x4& out) {
+    Transform pose;
+    if (!localTrs(matrix, pose)) return false;
+    // Invert T * R * S directly after checking the parent is a valid TRS.
+    // A valid small scale can have a determinant below the general inverse's cutoff.
+    out = math::scale(1.f / pose.scale.x, 1.f / pose.scale.y, 1.f / pose.scale.z)
+        * pose.rotation.toMatrix().transpose()
+        * math::translate(-pose.position.x, -pose.position.y, -pose.position.z);
+    return finite(out);
+}
 bool depthFits(const Entity& root, const Entity* parent, bool ownership) {
     size_t ancestors = 0;
     for (auto* cursor = parent; cursor; cursor = ownership ? cursor->owner() : cursor->spatialParent())
@@ -255,11 +265,12 @@ bool Entity::setWorldPose(const math::FVector3& position, const math::FQuaternio
         || rotation.dot(rotation) < 1e-12f) return fail(error,"Invalid Spatial presentation pose");
     auto localPosition = position; auto localRotation = rotation.normalize();
     if (auto* parent = spatialParent()) {
-        Transform checked; const auto matrix = parent->worldMatrix(alpha);
+        math::Float4x4 parentInverse;
         math::FVector3 parentPosition; math::FQuaternion parentRotation;
-        if (!localTrs(matrix,checked) || !parent->worldPose(parentPosition,parentRotation,alpha))
+        if (!inverseLocalTrs(parent->worldMatrix(alpha), parentInverse) ||
+            !parent->worldPose(parentPosition,parentRotation,alpha))
             return fail(error,"Presentation parent pose is singular or sheared");
-        const auto local = matrix.inverse() * math::FVector4{position.x,position.y,position.z,1};
+        const auto local = parentInverse * math::FVector4{position.x,position.y,position.z,1};
         localPosition = {local.x,local.y,local.z};
         localRotation = (parentRotation.conjugate() * localRotation).normalize();
         if (!std::isfinite(localPosition.x) || !std::isfinite(localPosition.y) || !std::isfinite(localPosition.z))
@@ -273,10 +284,10 @@ bool Entity::setWorldMatrix(const math::Float4x4& matrix, std::string* error) {
     if (!isSpatial()) return fail(error, "Data entities have no spatial pose");
     auto local = matrix;
     if (auto* parent = spatialParent()) {
-        Transform checked;
-        auto parentMatrix = parent->worldMatrix();
-        if (!localTrs(parentMatrix, checked)) return fail(error, "Parent world transform is singular or sheared");
-        local = parentMatrix.inverse() * matrix;
+        math::Float4x4 parentInverse;
+        if (!inverseLocalTrs(parent->worldMatrix(), parentInverse))
+            return fail(error, "Parent world transform is singular or sheared");
+        local = parentInverse * matrix;
     }
     Transform checked;
     if (!localTrs(local, checked)) return fail(error, "Requested local transform is singular or cannot be represented as TRS");
@@ -308,10 +319,10 @@ bool Entity::setSpatialParent(Entity* parent, ReparentMode mode, std::string* er
     if (mode == ReparentMode::KeepWorld) {
         auto local = worldMatrix();
         if (parent) {
-            Transform parentCheck;
-            const auto parentWorld = parent->worldMatrix();
-            if (!localTrs(parentWorld, parentCheck)) return fail(error, "Parent world transform is singular or sheared");
-            local = parentWorld.inverse() * local;
+            math::Float4x4 parentInverse;
+            if (!inverseLocalTrs(parent->worldMatrix(), parentInverse))
+                return fail(error, "Parent world transform is singular or sheared");
+            local = parentInverse * local;
         }
         if (!localTrs(local, checked)) return fail(error, "Reparent would require singular or sheared local TRS");
     }
