@@ -60,6 +60,7 @@ struct CameraControllerComponent : IComponent {
     bool hasPreviousTarget = false;
     std::string previousTargetName;
     EntityHandle previousTargetHandle{};
+    uint32_t previousTargetRegion = 0;
     mutable EntityHandle targetHandle{};
     math::FVector3 collisionAnchor{};
     bool hasCollisionAnchor = false;

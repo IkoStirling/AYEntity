@@ -91,8 +91,13 @@ void CameraRuntimeSystem::onUpdate(float dt) {
         auto* c = entity->getComponent<CameraControllerComponent>();
         if (!transform || !c) continue;
         updateShake(*c, _dt);
+        if (c->mode < 1 || c->mode > 3) {
+            c->hasCollisionAnchor = false;
+            c->hasPreviousTarget = false;
+            continue;
+        }
+        if (_dt == 0) continue;
         c->hasCollisionAnchor = false;
-        if (_dt == 0 || c->mode == 0 || c->mode < 0 || c->mode > 3) continue;
         if (!c->twoD && (!camera_detail::finite(c->upVector)
             || !std::isfinite(c->upVector.lengthSq())
             || c->upVector.lengthSq()<1e-12f || !std::isfinite(c->rollRadians))) continue;
@@ -118,12 +123,16 @@ void CameraRuntimeSystem::onUpdate(float dt) {
                 || !camera_detail::finite(c->offset)) { c->hasPreviousTarget = false; continue; }
             if (!camera_detail::finite(targetPosition)) continue;
             const auto targetHandle = world.getEntityHandle(target->getId());
-            if (c->previousTargetHandle != targetHandle) c->hasPreviousTarget = false;
+            const auto targetRegion = target->effectiveSpaceRegion();
+            if (c->previousTargetHandle != targetHandle || c->previousTargetRegion != targetRegion)
+                c->hasPreviousTarget = false;
             auto anchor = targetPosition;
             if (c->hasPreviousTarget && std::isfinite(c->lookAheadSeconds))
                 anchor += (targetPosition - c->previousTarget) * (std::clamp(c->lookAheadSeconds,0.f,10.f) / _dt);
             c->previousTarget = targetPosition; c->previousTargetName = c->targetName;
-            c->previousTargetHandle = targetHandle; c->hasPreviousTarget = true;
+            c->previousTargetHandle = targetHandle;
+            c->previousTargetRegion = targetRegion;
+            c->hasPreviousTarget = true;
             if (c->mode == 2) {
                 if (!std::isfinite(c->yawRadians) || !std::isfinite(c->pitchRadians) || !std::isfinite(c->distance)) continue;
                 desiredRotation = c->twoD
@@ -224,11 +233,14 @@ void CameraRuntimeSystem::constrainFrame(const Entity& entity, CameraFrame& fram
     const auto* c = const_cast<Entity&>(entity).getComponent<CameraControllerComponent>();
     const auto& collision = _collision ? _collision : _defaultCollision;
     if (!collision || !c || !c->collisionEnabled || c->twoD || !c->hasCollisionAnchor || (c->mode != 1 && c->mode != 2)) return;
+    const auto* target = c->resolveTarget();
+    if (!target || c->targetHandle != c->previousTargetHandle ||
+        target->effectiveSpaceRegion() != c->previousTargetRegion) return;
     const auto arm = frame.position - c->collisionAnchor;
     const float length = arm.length();
     if (!std::isfinite(length) || length <= 1e-6f) return;
     const float radius = std::isfinite(c->collisionRadius) ? std::max(0.f,c->collisionRadius) : .2f;
-    const float allowed = collision({c->collisionAnchor,frame.position,radius,&entity,c->resolveTarget(),c->collisionLayerMask,c->ignoreTargetCollision});
+    const float allowed = collision({c->collisionAnchor,frame.position,radius,&entity,target,c->collisionLayerMask,c->ignoreTargetCollision});
     const float observedDistance=std::isfinite(allowed)&&allowed<length?std::clamp(allowed-std::max(0.f,c->collisionPadding),0.f,length):length;
     observeCollision({entity.getId(),c->collisionAnchor,frame.position,c->collisionAnchor+arm*(observedDistance/length),radius,allowed,std::isfinite(allowed)&&allowed>=0});
     if (!std::isfinite(allowed) || allowed < 0 || allowed >= length) return;

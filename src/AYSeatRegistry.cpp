@@ -5,12 +5,22 @@
 #include <AYEntity.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <new>
 
 namespace ayt::entity {
 namespace {
+std::uint64_t reserveLeaseSerials(std::uint64_t count) noexcept {
+    static std::atomic<std::uint64_t> next{1};
+    auto serial = next.load(std::memory_order_relaxed);
+    do {
+        if (count > std::numeric_limits<std::uint64_t>::max() - serial) return 0;
+    } while (!next.compare_exchange_weak(serial, serial + count, std::memory_order_relaxed));
+    return serial;
+}
+
 bool validStableId(const std::string& id) noexcept {
     if (id.empty() || id.size() > 128) return false;
     for (const auto character : id)
@@ -18,6 +28,18 @@ bool validStableId(const std::string& id) noexcept {
             static_cast<unsigned char>(character) == 0x7fu) return false;
     return true;
 }
+bool recordIdentity(std::vector<std::pair<std::string, EntityHandle>>& identities,
+                    const std::string& id, EntityHandle handle) {
+    if (!validStableId(id)) return false;
+    for (const auto& [priorId, priorHandle] : identities) {
+        if (priorId == id || priorHandle == handle) {
+            return priorId == id && priorHandle == handle;
+        }
+    }
+    identities.emplace_back(id, handle);
+    return true;
+}
+
 bool validAnchor(SeatAnchor& anchor) noexcept {
     const auto& p = anchor.localPosition;
     const auto norm = anchor.localRotation.dot(anchor.localRotation);
@@ -114,11 +136,12 @@ SeatDecision SeatRegistry::board(SeatKey key, EntityHandle actor) noexcept {
         if (occupied.lease.serial && occupied.lease.occupant == actor) {
             result.status = SeatStatus::AlreadySeated; return result;
         }
-    if (_nextSerial == std::numeric_limits<std::uint64_t>::max()) {
+    const auto serial = reserveLeaseSerials(1);
+    if (serial == 0) {
         result.status = SeatStatus::Capacity; return result;
     }
     result.driverBefore = driver(key.vehicle);
-    row->lease = {key, actor, _nextSerial++};
+    row->lease = {key, actor, serial};
     result.lease = row->lease;
     result.driverAfter = driver(key.vehicle);
     result.status = SeatStatus::Ok;
@@ -138,12 +161,13 @@ SeatDecision SeatRegistry::move(SeatLease lease, SeatKey destination) noexcept {
         result.status = SeatStatus::Stale; return result;
     }
     if (target->lease.serial) { result.status = SeatStatus::Occupied; return result; }
-    if (_nextSerial == std::numeric_limits<std::uint64_t>::max()) {
+    const auto serial = reserveLeaseSerials(1);
+    if (serial == 0) {
         result.status = SeatStatus::Capacity; return result;
     }
     result.driverBefore = driver(lease.key.vehicle);
     source->lease = {};
-    target->lease = {destination, lease.occupant, _nextSerial++};
+    target->lease = {destination, lease.occupant, serial};
     result.lease = target->lease;
     result.driverAfter = driver(lease.key.vehicle);
     result.status = SeatStatus::Ok;
@@ -228,15 +252,6 @@ SeatStatus SeatRegistry::capturePersistent(
         candidate.seats.reserve(_rows.size());
         std::vector<std::pair<std::string, EntityHandle>> identities;
         identities.reserve(_rows.size() * 2u);
-        const auto checkIdentity = [&](const std::string& id,
-                                       EntityHandle handle) {
-            if (!validStableId(id)) return false;
-            for (const auto& [priorId, priorHandle] : identities)
-                if ((priorId == id && priorHandle != handle) ||
-                    (priorId != id && priorHandle == handle)) return false;
-            identities.emplace_back(id, handle);
-            return true;
-        };
         for (const auto& row : _rows) {
             if (!liveSpatial(row.key.vehicle) ||
                 (row.lease.serial && !liveSpatial(row.lease.occupant)))
@@ -248,9 +263,9 @@ SeatStatus SeatRegistry::capturePersistent(
             saved.anchor = row.anchor;
             if (row.lease.serial)
                 saved.occupantId = stableId(row.lease.occupant);
-            if (!checkIdentity(saved.vehicleId, row.key.vehicle) ||
+            if (!recordIdentity(identities, saved.vehicleId, row.key.vehicle) ||
                 (row.lease.serial &&
-                 !checkIdentity(saved.occupantId, row.lease.occupant)))
+                 !recordIdentity(identities, saved.occupantId, row.lease.occupant)))
                 return SeatStatus::Invalid;
             candidate.seats.push_back(std::move(saved));
         }
@@ -273,10 +288,8 @@ SeatStatus SeatRegistry::restorePersistent(
     try {
         std::vector<Row> candidate;
         candidate.reserve(state.seats.size());
-        std::vector<std::pair<std::string, EntityHandle>> vehicleIds;
-        vehicleIds.reserve(state.seats.size());
-        std::vector<std::pair<std::string, EntityHandle>> occupantIds;
-        occupantIds.reserve(state.seats.size());
+        std::vector<std::pair<std::string, EntityHandle>> identities;
+        identities.reserve(state.seats.size() * 2u);
         std::size_t occupied = 0;
         for (const auto& saved : state.seats) {
             if (!validStableId(saved.vehicleId) || !saved.slot ||
@@ -287,11 +300,8 @@ SeatStatus SeatRegistry::restorePersistent(
             if (!validAnchor(anchor)) return SeatStatus::Invalid;
             const auto vehicle = resolve(saved.vehicleId);
             if (!liveSpatial(vehicle)) return SeatStatus::Stale;
-            for (const auto& [id, handle] : vehicleIds)
-                if ((id == saved.vehicleId && handle != vehicle) ||
-                    (id != saved.vehicleId && handle == vehicle))
-                    return SeatStatus::Invalid;
-            vehicleIds.emplace_back(saved.vehicleId, vehicle);
+            if (!recordIdentity(identities, saved.vehicleId, vehicle))
+                return SeatStatus::Invalid;
             const SeatKey key{vehicle, saved.slot};
             for (const auto& previous : candidate)
                 if (previous.key == key ||
@@ -304,11 +314,8 @@ SeatStatus SeatRegistry::restorePersistent(
                 occupant = resolve(saved.occupantId);
                 if (!liveSpatial(occupant)) return SeatStatus::Stale;
                 if (occupant == vehicle) return SeatStatus::Invalid;
-                for (const auto& [id, handle] : occupantIds)
-                    if ((id == saved.occupantId && handle != occupant) ||
-                        (id != saved.occupantId && handle == occupant))
-                        return SeatStatus::Invalid;
-                occupantIds.emplace_back(saved.occupantId, occupant);
+                if (!recordIdentity(identities, saved.occupantId, occupant))
+                    return SeatStatus::Invalid;
                 for (const auto& previous : candidate)
                     if (previous.lease.serial && previous.lease.occupant == occupant)
                         return SeatStatus::AlreadySeated;
@@ -317,13 +324,11 @@ SeatStatus SeatRegistry::restorePersistent(
             candidate.push_back({key, saved.role,
                 {key, occupant, occupant.isValid() ? 1ull : 0ull}, anchor});
         }
-        if (occupied >= std::numeric_limits<std::uint64_t>::max() - _nextSerial)
-            return SeatStatus::Capacity;
-        auto nextSerial = _nextSerial;
+        auto serial = reserveLeaseSerials(occupied);
+        if (serial == 0) return SeatStatus::Capacity;
         for (auto& row : candidate)
-            if (row.lease.serial) row.lease.serial = nextSerial++;
+            if (row.lease.serial) row.lease.serial = serial++;
         _rows.swap(candidate);
-        _nextSerial = nextSerial;
         return SeatStatus::Ok;
     } catch (const std::bad_alloc&) { return SeatStatus::Capacity; }
       catch (...) { return SeatStatus::Invalid; }

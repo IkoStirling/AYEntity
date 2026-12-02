@@ -69,7 +69,8 @@ Sprite mutation, then changes the texture and UV together with the local pose.
 对象 ID 记录座位角色、局部锚点和占用，并按 ID/槽位规范排序。恢复时宿主
 先恢复 World 实体，再让 `restorePersistent` 解析新句柄；整表检查代次、
 重复座位/驾驶者/乘员、锚点和 ID 映射，成功后一次替换并为占用分配新租约序号。
-失败保留原座位表，旧租约不能在恢复后重新获得控制。存档容器与网络复制仍
+载具和乘员使用同一套双向身份映射。失败保留原座位表，即使在同一 World 重建注册表，
+恢复后也不会重新分配旧租约。存档容器与网络复制仍
 由宿主提供。实体层级、刚体、角色控制器和输入动作的实际切换属于
 宿主固定步边界，不由 Registry 在 World 中隐式修改。
 
@@ -196,7 +197,8 @@ Noop 生产桥测试覆盖注册系统、更新、旧包持有、删除和清理
 
 Core 新增 CameraFrame/CameraRuntime/CameraControllerComponent，无 Renderer/Physics 链接依赖。
 priority399 的 World-owned Present system 生成跟随/环绕/自由姿态；目标逐帧解析并采样
-World presentation alpha，identity/generation 变化清除速度历史。震屏仅施加到快照。
+World presentation alpha，目标身份、代次或空间区域变化清除预测历史。零时长更新保留
+仍有效的遮挡锚点。震屏仅施加到快照。
 镜头过渡按 viewportId/domain 隔离，单表现 tick 单次推进；中断以当前呈现姿态继续，
 3D 电影镜头租约由 World-owned CameraRuntimeSystem 以 viewport 和非零 owner 保存。
 选镜先尝试租约中的代际实体句柄，再回退常规 active/priority 排序；租用镜头
@@ -205,6 +207,7 @@ World presentation alpha，identity/generation 变化清除速度历史。震屏
 CameraCut 和投影类型变化硬切。3D 镜头补局部姿态/正交/layerMask，2D/3D 补 viewportId
 与 blendDuration/teleport；层级整合后的 Scene writer 使用 schema5，并兼容旧字段缺省值。
 查询使用左上像素/视口偏移/LH深度[0,1]，double带主元求解检测失败；不依赖快速透视逆路径。
+透视拾取方向在视图基底中求解，避免远离世界原点时的浮点消减。
 Sprite/Tilemap 按实际 Overlay packet 矩阵裁剪，避免过渡/震屏/多视口误剔除。
 Renderer provider 在提取前采样当前 viewport；Host覆盖仍限主视口，World teardown撤销回调。
 详见 [相机系统与验收入口](../../AYDocs/CAMERA-SYSTEM.md)。

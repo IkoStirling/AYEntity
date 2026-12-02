@@ -277,4 +277,55 @@ TEST_CASE(persistent_state_rebinds_to_new_world_handles_after_reload) {
     world.shutdown();
 }
 
+TEST_CASE(persistent_restore_never_reuses_leases_or_accepts_cross_role_aliases) {
+    auto& world = World::instance();
+    CHECK(world.initialize());
+    const auto createSpatialHandle = [&] {
+        auto* entity = world.createSpatialEntity();
+        return world.getEntityHandle(entity->getId());
+    };
+    const auto car = createSpatialHandle();
+    const auto driver = createSpatialHandle();
+    const auto trailer = createSpatialHandle();
+    const SeatKey driverSeat{car, 1};
+    const SeatKey trailerSeat{trailer, 1};
+    const auto stableId = [&](EntityHandle handle) -> std::string {
+        if (handle == car) return "car";
+        if (handle == driver) return "driver";
+        if (handle == trailer) return "trailer";
+        return {};
+    };
+    const auto resolve = [&](std::string_view id) -> EntityHandle {
+        if (id == "car") return car;
+        if (id == "driver") return driver;
+        if (id == "trailer") return trailer;
+        return {};
+    };
+    SeatLease oldLease;
+    PersistentSeatState saved;
+    {
+        SeatRegistry original(world);
+        CHECK(original.define(driverSeat, SeatRole::Driver) == SeatStatus::Ok);
+        CHECK(original.define(trailerSeat, SeatRole::Passenger) == SeatStatus::Ok);
+        const auto boarded = original.board(driverSeat, driver);
+        CHECK(boarded.status == SeatStatus::Ok);
+        oldLease = boarded.lease;
+        CHECK(original.capturePersistent(stableId, saved) == SeatStatus::Ok);
+    }
+    SeatRegistry restored(world);
+    CHECK(restored.restorePersistent(saved, resolve) == SeatStatus::Ok);
+    const auto restoredLease = restored.lease(driverSeat);
+    CHECK(restoredLease != oldLease);
+    CHECK(restored.leave(oldLease).status == SeatStatus::Stale);
+    CHECK(restored.driver(car) == driver);
+
+    CHECK(restored.restorePersistent(saved, [&](std::string_view id) {
+        return id == "driver" ? trailer : resolve(id);
+    }) == SeatStatus::Invalid);
+    CHECK(restored.lease(driverSeat) == restoredLease);
+    CHECK(restored.driver(car) == driver);
+    CHECK(restored.leave(restoredLease).status == SeatStatus::Ok);
+    world.shutdown();
+}
+
 TEST_SUITE_END

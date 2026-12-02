@@ -111,7 +111,7 @@ public:
         PersistentSeatState& out) const;
     /// Resolve stable IDs only after World objects have been restored. Validate
     /// the complete table before replacing it; all occupancy leases receive
-    /// fresh serials, so pre-restore leases cannot regain authority. The host
+    /// fresh serials, including after registry reconstruction. The host
     /// reconciles driver control/camera after success.
     [[nodiscard]] SeatStatus restorePersistent(
         const PersistentSeatState& state,
@@ -121,7 +121,6 @@ private:
     struct Row { SeatKey key; SeatRole role; SeatLease lease; SeatAnchor anchor; };
     World* _world;
     std::vector<Row> _rows;
-    std::uint64_t _nextSerial = 1;
     [[nodiscard]] bool liveSpatial(EntityHandle handle) const noexcept;
     [[nodiscard]] Row* find(SeatKey key) noexcept;
     [[nodiscard]] const Row* find(SeatKey key) const noexcept;

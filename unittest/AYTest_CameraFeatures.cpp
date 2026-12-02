@@ -2,6 +2,7 @@
 #include <AYEntity/EntityModule.h>
 #include <AYEntity/CameraFrame.h>
 #include <AYEntity/CameraRuntime.h>
+#include <AYEntity/ConnectedSpaceEntity.h>
 #include <AYEntity/PerspectiveCameraSelection.h>
 #include <AYEntity/components/CameraControllerComponent.h>
 #include <AYEntity/components/PerspectiveCameraComponent.h>
@@ -58,6 +59,29 @@ TEST_CASE(perspective_queries_match_known_frustum_and_support_long_far_planes) {
     CHECK_FLOAT_EQ(ray.direction.x,2/std::sqrt(5.f),1e-4f); CHECK_FLOAT_EQ(ray.direction.z,1/std::sqrt(5.f),1e-4f);
     frame.farZ=1e8f; CHECK(rebuildCameraFrame(frame));
     CHECK(screenPointToRay(frame,{0,0,800,400},{400,200},ray)); CHECK_FLOAT_EQ(ray.direction.z,1,1e-5f);
+}
+TEST_CASE(perspective_ray_direction_survives_large_translations_and_near_planes) {
+    CameraFrame frame;
+    frame.orientation = ayt::math::FQuaternion::fromEulerAngles({.2f,.3f,-.1f});
+    frame.fovYDegrees = 90;
+    frame.aspect = 2;
+    const CameraViewport viewport{70,30,800,400};
+    const ayt::math::FVector2 pixel{701,185};
+    for (float nearZ : {.1f, .001f}) {
+        frame.nearZ = nearZ;
+        frame.position = {};
+        CHECK(rebuildCameraFrame(frame));
+        CameraRay original;
+        CHECK(screenPointToRay(frame, viewport, pixel, original));
+        for (const float distance : {4096.f, 1048576.f, 8388608.f}) {
+            frame.position = {distance, -distance, distance};
+            CHECK(rebuildCameraFrame(frame));
+            CameraRay moved;
+            CHECK(screenPointToRay(frame, viewport, pixel, moved));
+            CHECK((moved.origin - frame.position).lengthSq() == 0);
+            CHECK((moved.direction - original.direction).lengthSq() < 1e-10f);
+        }
+    }
 }
 TEST_CASE(conversions_reject_singular_nonfinite_and_invalid_viewport_without_writes) {
     auto frame = lens(CameraProjection::Perspective); ayt::math::FVector3 result{9,8,7};
@@ -141,6 +165,46 @@ TEST_CASE(dead_zone_lookahead_bounds_and_missing_target) {
     target->getComponent<Transform>()->position={10,0,0}; runtime.onUpdate(1); CHECK_FLOAT_EQ(t->position.x,5,0);
     fixture.world.destroyEntity(target); runtime.onUpdate(1); CHECK_FLOAT_EQ(t->position.x,5,0); CHECK_FALSE(c->hasPreviousTarget);
 }
+TEST_CASE(follow_look_ahead_restarts_after_portal_traversal) {
+    CameraFixture fixture;
+    auto* target = fixture.make("PortalTarget");
+    CHECK(fixture.world.connectedSpaces().addRegion(1));
+    CHECK(fixture.world.connectedSpaces().addRegion(2));
+    SpacePortal portal;
+    portal.id = 1;
+    portal.source = 1;
+    portal.destination = 2;
+    portal.exit.position = {100, 0, 0};
+    CHECK(fixture.world.connectedSpaces().setPortal(portal));
+    CHECK(target->setSpaceRegion(1));
+    target->transform()->position = {0, 0, 2};
+    auto* eye = fixture.make("FollowingCamera");
+    CHECK(eye->createComponent<PerspectiveCameraComponent>() != nullptr);
+    auto* controller = eye->addComponent<CameraControllerComponent>();
+    controller->mode = 1;
+    controller->targetName = "PortalTarget";
+    controller->offset = {0, 0, -5};
+    controller->positionDamping = 0;
+    controller->lookAheadSeconds = 0.5f;
+    auto& runtime = cameraRuntime(fixture.world);
+    runtime.onUpdate(.016f);
+
+    ayt::math::FVector3 velocity{0, 0, -1};
+    SpaceTraversal moved;
+    CHECK(moveSpatialEntityAcrossSpaces(*target, {0, 0, -3}, velocity, 2, moved));
+    CHECK(moved.crossings == 1);
+    CHECK(target->effectiveSpaceRegion() == 2);
+    runtime.onUpdate(.016f);
+    CameraFrame frame;
+    CHECK(evaluatePerspectiveCamera3D(fixture.world, 1, 1, frame));
+    CHECK_FLOAT_EQ(frame.position.x, moved.state.pose.position.x, 1e-4f);
+
+    target->transform()->position.x += 1;
+    runtime.onUpdate(.016f);
+    CHECK(evaluatePerspectiveCamera3D(fixture.world, 1, 1, frame));
+    CHECK_FLOAT_EQ(frame.position.x, moved.state.pose.position.x + 32.25f, 1e-3f);
+}
+
 TEST_CASE(follow_samples_fixed_step_target_at_presentation_alpha) {
     CameraFixture fixture; auto* target=fixture.make("InterpolatedTarget");
     auto* targetTransform=target->getComponent<Transform>();
@@ -212,6 +276,33 @@ TEST_CASE(local_lens_offset_and_shake_cannot_bypass_camera_collision) {
     CHECK(frame.position.length()<=1.951f);
     CHECK_FLOAT_EQ(entity->getComponent<Transform>()->position.z,-1.95f,1e-4f);
 }
+TEST_CASE(zero_duration_preserves_collision_anchor_for_lens_offset) {
+    CameraFixture fixture;
+    auto* target = fixture.make("Target");
+    auto* entity = fixture.make("Camera");
+    auto* camera = entity->createComponent<PerspectiveCameraComponent>();
+    camera->localOffset = {0, 0, -4};
+    auto* controller = entity->addComponent<CameraControllerComponent>();
+    controller->mode = 1;
+    controller->targetName = "Target";
+    controller->positionDamping = 0;
+    controller->rotationDamping = 0;
+    controller->collisionPadding = 0;
+    auto& runtime = cameraRuntime(fixture.world);
+    runtime.setCollisionQuery([](const CameraCollisionProbe&) { return 2.f; });
+    CameraFrame frame;
+    for (const float dt : {.016f, 0.f, .016f}) {
+        runtime.onUpdate(dt);
+        CHECK(evaluatePerspectiveCamera3D(fixture.world, 1, 1, frame));
+        CHECK_FLOAT_EQ(frame.position.z, -2, 1e-5f);
+        CHECK_FLOAT_EQ(entity->transform()->position.z, -2, 1e-5f);
+    }
+    fixture.world.destroyEntity(target);
+    runtime.onUpdate(0);
+    CHECK(evaluatePerspectiveCamera3D(fixture.world, 1, 1, frame));
+    CHECK_FLOAT_EQ(frame.position.z, -6, 1e-5f);
+}
+
 TEST_CASE(scene_roundtrip_persists_controller_and_new_lens_fields_but_not_effect_state) {
     CameraFixture fixture; auto* entity=fixture.make("PersistCamera"); auto* camera=entity->createComponent<PerspectiveCameraComponent>();
     camera->projectionMode=1; camera->orthographicHeight=30; camera->localOffset={1,2,3}; camera->viewportId=2; camera->blendDuration=.7f; camera->layerMask=8;

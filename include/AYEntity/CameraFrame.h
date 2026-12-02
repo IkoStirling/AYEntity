@@ -124,18 +124,40 @@ inline bool screenToWorld(const CameraFrame& frame, const CameraViewport& viewpo
     output = world; return true;
 }
 
-/// Perspective rays start at the eye; orthographic rays start on the near plane.
+/// Perspective rays start at the eye and are independent of camera translation.
+/// Orthographic rays start on the near plane.
 inline bool screenPointToRay(const CameraFrame& frame, const CameraViewport& viewport,
                             const math::FVector2& pixel, CameraRay& output) noexcept {
+    if (frame.projectionMode == CameraProjection::Perspective) {
+        if (!camera_detail::viewportValid(viewport) || !camera_detail::finite(frame.position) ||
+            !camera_detail::finite(frame.view)) return false;
+        const math::FVector4 clip{2 * (pixel.x - viewport.x) / viewport.width - 1,
+            1 - 2 * (pixel.y - viewport.y) / viewport.height, .5f, 1};
+        math::FVector4 viewPoint;
+        if (!camera_detail::solveClip(frame.projection, clip, viewPoint) || viewPoint.w == 0)
+            return false;
+        // Solve a direction through the view basis, without translating either endpoint.
+        auto viewBasis = frame.view;
+        viewBasis(0,3) = viewBasis(1,3) = viewBasis(2,3) = 0;
+        const float sign = viewPoint.w > 0 ? 1.f : -1.f;
+        math::FVector4 worldDirection;
+        if (!camera_detail::solveClip(viewBasis,
+                {sign * viewPoint.x, sign * viewPoint.y, sign * viewPoint.z, 0},
+                worldDirection)) return false;
+        const double length = std::hypot(double(worldDirection.x),
+            double(worldDirection.y), double(worldDirection.z));
+        if (!(length > 0) || !std::isfinite(length)) return false;
+        output = {frame.position, {float(worldDirection.x / length),
+            float(worldDirection.y / length), float(worldDirection.z / length)}};
+        return true;
+    }
+
     math::FVector3 nearPoint, farPoint;
-    // An interior perspective sample avoids far-plane float cancellation for very long lenses.
-    const float depth = frame.projectionMode == CameraProjection::Perspective ? .5f : 1.f;
     if (!screenToWorld(frame, viewport, {pixel.x, pixel.y, 0}, nearPoint)
-        || !screenToWorld(frame, viewport, {pixel.x, pixel.y, depth}, farPoint)) return false;
-    const auto origin = frame.projectionMode == CameraProjection::Perspective ? frame.position : nearPoint;
-    const auto direction = farPoint - origin;
-    if (!camera_detail::finite(origin) || !camera_detail::finite(direction) || direction.lengthSq() < 1e-12f) return false;
-    output = {origin, direction.normalize()}; return true;
+        || !screenToWorld(frame, viewport, {pixel.x, pixel.y, 1}, farPoint)) return false;
+    const auto direction = farPoint - nearPoint;
+    if (!camera_detail::finite(direction) || direction.lengthSq() < 1e-12f) return false;
+    output = {nearPoint, direction.normalize()}; return true;
 }
 
 /// Blend pose and lens, never matrices. Projection changes are hard cuts.
