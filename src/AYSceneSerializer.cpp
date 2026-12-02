@@ -554,6 +554,7 @@ bool migrateSceneSchemaToCurrent(uint32_t loadedVersion)
 bool saveScene(const World& world, const std::string& path,
                ayt::serializer::Format format, const std::string& actorAssetsRoot)
 {
+    if (format != ayt::serializer::Format::Json) return false;
     auto serializer = ayt::serializer::createSerializer(format, true);
     if (!serializer) {
         return false;

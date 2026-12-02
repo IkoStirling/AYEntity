@@ -36,6 +36,8 @@ void registerSceneSchemaMigration(uint32_t fromVersion, uint32_t toVersion,
 /// Run registered steps from `loadedVersion` up to `kSceneSchemaVersion`.
 bool migrateSceneSchemaToCurrent(uint32_t loadedVersion);
 
+/// Save the registered JSON scene envelope. Other format values return false
+/// before writing to the destination.
 bool saveScene(const World& world, const std::string& path,
                ayt::serializer::Format format = ayt::serializer::Format::Json,
                const std::string& actorAssetsRoot = {});
