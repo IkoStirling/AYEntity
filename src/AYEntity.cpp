@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdio>
 #include <iomanip>
+#include <locale>
 #include <random>
 #include <sstream>
 
@@ -17,6 +18,7 @@ std::string makeComponentInstanceId() {
     static std::atomic<uint64_t> serial{1};
     std::random_device random;
     std::ostringstream out;
+    out.imbue(std::locale::classic());
     out << std::hex << std::setfill('0') << std::setw(8) << random()
         << std::setw(8) << random() << std::setw(16) << serial.fetch_add(1);
     return out.str();
@@ -33,6 +35,7 @@ std::string legacyComponentInstanceId(const std::string& registeredTypeName) {
         right = (right ^ c) * prime;
     }
     std::ostringstream out;
+    out.imbue(std::locale::classic());
     out << std::hex << std::setfill('0') << std::setw(16) << left
         << std::setw(16) << right;
     return out.str();
@@ -82,14 +85,16 @@ void Entity::setName(const char* name) {
     // Rename: erase the old name from the map first so setName("A")
     // then setName("B") doesn't leave a stale ("A" -> id) entry that
     // would make findEntity("A") return an entity whose _name is "B".
-    if (_world && !_name.empty() && _name != name) {
+    if (_world && !_name.empty()) {
         const auto indexed = _world->_entityNameMap.find(_name);
-        if (indexed != _world->_entityNameMap.end() && indexed->second == _id)
-            _world->_entityNameMap.erase(indexed);
+        if (indexed != _world->_entityNameMap.end()) {
+            std::erase(indexed->second, _id);
+            if (indexed->second.empty()) _world->_entityNameMap.erase(indexed);
+        }
     }
     _name = name;
     if (_world && !_name.empty()) {
-        _world->_entityNameMap[_name] = _id;
+        _world->_entityNameMap[_name].push_back(_id);
     }
 }
 
@@ -101,8 +106,10 @@ void Entity::onAttachToWorld(World* world, uint32_t id) {
 void Entity::onDetachFromWorld() {
     if (!_name.empty() && _world) {
         const auto indexed = _world->_entityNameMap.find(_name);
-        if (indexed != _world->_entityNameMap.end() && indexed->second == _id)
-            _world->_entityNameMap.erase(indexed);
+        if (indexed != _world->_entityNameMap.end()) {
+            std::erase(indexed->second, _id);
+            if (indexed->second.empty()) _world->_entityNameMap.erase(indexed);
+        }
     }
     _world = nullptr;
     _id = INVALID_ID;

@@ -335,10 +335,11 @@ bool applyOverrides(Entity& entity, const std::string& encoded,
                 throw std::runtime_error("invalid Actor override type: " + it.key());
             }
             if (op == "remove") {
-                if (type == "Transform" || !existing) {
+                if (type == "Transform") {
                     throw std::runtime_error("cannot remove Actor root component: " + type);
                 }
-                if (!entity.removeComponentById(id)) return false;
+                // The current class may already have removed the inherited slot.
+                if (existing && !entity.removeComponentById(id)) return false;
             } else if (op == "add") {
                 if (!change.contains("value") || !change["value"].is_object()
                     || !readComponent(entity, type, change["value"].dump(),

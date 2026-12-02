@@ -71,7 +71,8 @@ bool instantiateActorClass(Entity& entity, const ActorClassAsset& asset,
                            const std::string& assetsRoot,
                            std::string* error = nullptr);
 
-// Called after ActorInstanceComponent was deserialized from a Scene.
+/// Expand a deserialized Actor instance. A removal of an inherited slot that
+/// the class has already removed is applied as a no-op.
 bool expandActorInstance(Entity& entity, ActorInstanceComponent& instance,
                          std::string* error = nullptr);
 

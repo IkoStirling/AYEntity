@@ -10,6 +10,7 @@
 #include <fstream>
 #include <cstdio>
 #include <limits>
+#include <locale>
 
 using namespace ayt::entity;
 namespace {
@@ -36,6 +37,39 @@ TEST_CASE(deleting_owned_spatial_siblings_and_renaming_shared_names) {
     CHECK(f.world.canDestroyEntity(owner));
     f.world.destroyEntity(owner);
     CHECK(!f.world.findEntity(childId));
+}
+
+TEST_CASE(shared_name_lookup_restores_the_previous_live_entity) {
+    Fixture f;
+    auto* first = f.world.createDataEntity();
+    auto* second = f.world.createDataEntity();
+    auto* third = f.world.createDataEntity();
+    third->setName("Shared");
+    first->setName("Shared");
+    second->setName("Shared");
+    CHECK(f.world.findEntity("Shared") == second);
+    second->setName("Renamed");
+    CHECK(f.world.findEntity("Shared") == first);
+    f.world.destroyEntity(first);
+    CHECK(f.world.findEntity("Shared") == third);
+    f.world.destroyEntity(third);
+    CHECK(f.world.findEntity("Shared") == nullptr);
+}
+
+TEST_CASE(generated_entity_and_component_ids_ignore_locale_grouping) {
+    class GroupedDigits : public std::numpunct<char> {
+        char do_thousands_sep() const override { return '_'; }
+        std::string do_grouping() const override { return "\3"; }
+    };
+    struct RestoreLocale {
+        std::locale previous;
+        ~RestoreLocale() { std::locale::global(previous); }
+    } restore{std::locale::global(std::locale(std::locale::classic(), new GroupedDigits))};
+    const auto fresh = makeComponentInstanceId();
+    const auto legacy = legacyComponentInstanceId("HealthComponent");
+    CHECK(isValidComponentInstanceId(fresh));
+    CHECK(isValidComponentInstanceId(legacy));
+    CHECK(legacy == legacyComponentInstanceId("HealthComponent"));
 }
 
 TEST_CASE(explicit_kinds_have_intrinsic_pose_and_checked_conversion) {

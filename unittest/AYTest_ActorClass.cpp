@@ -236,6 +236,47 @@ TEST_CASE(actor_class_scene_roundtrip_preserves_identity_and_field_overrides)
     fs::remove(root.parent_path());
 }
 
+TEST_CASE(scene_override_removal_survives_class_removing_the_same_component)
+{
+    namespace fs = std::filesystem;
+    auto& world = World::instance();
+    world.initialize();
+    registerEntityComponents();
+    const auto root = fs::temp_directory_path() / "ay_actor_removed_slot_roundtrip";
+    fs::create_directories(root);
+    const auto classFile = root / "Guard.act";
+    const auto sceneFile = root / "GuardEncounter.scn";
+    ActorClassAsset asset;
+    asset.id = "Guard";
+    asset.components.push_back({"HealthComponent", R"({"currentHp":100,"maxHp":100})"});
+    std::string error;
+    CHECK(saveActorClassAsset(classFile.string(), asset, &error));
+    auto* entity = world.createEntity();
+    entity->setName("Guard A");
+    CHECK(instantiateActorClass(*entity, asset, "Guard.act", root.string(), &error));
+    auto* health = entity->getComponent<HealthComponent>();
+    CHECK(health != nullptr);
+    if (health) {
+        const auto id = entity->componentInstance(health)->id;
+        CHECK(entity->removeComponentById(id));
+        CHECK(saveScene(world, sceneFile.string(), ayt::serializer::Format::Json, root.string()));
+        CHECK(loadScene(world, sceneFile.string(), nullptr, root.string()));
+        asset.components.clear();
+        CHECK(saveActorClassAsset(classFile.string(), asset, &error));
+        CHECK(loadScene(world, sceneFile.string(), nullptr, root.string()));
+        auto* restored = world.findEntity("Guard A");
+        CHECK(restored != nullptr);
+        if (restored) {
+            CHECK(restored->getComponent<ActorInstanceComponent>() != nullptr);
+            CHECK(restored->getComponent<HealthComponent>() == nullptr);
+        }
+    }
+    world.shutdown();
+    fs::remove(sceneFile);
+    fs::remove(classFile);
+    fs::remove(root);
+}
+
 TEST_CASE(actor_class_inherits_data_and_rejects_cycles)
 {
     namespace fs = std::filesystem;

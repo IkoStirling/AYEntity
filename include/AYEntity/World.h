@@ -38,17 +38,16 @@ enum class EntityKind : uint8_t;
 
 class World {
 public:
-    /// Process fallback World (Meyers). When an active Scene World is set via
-    /// `setActiveWorld`, `instance()` redirects there so EntitySubSystem /
-    /// `bootstrapModule` / `Entity::create` all target the same sim authority.
+    /// World executing presentation callbacks on this thread, otherwise the
+    /// active Scene World or process fallback.
     static World& instance();
 
     /// Always the process Meyers World (never redirected). Used by
     /// EntitySubSystem initialize/shutdown so Scene-owned Worlds stay RAII.
     static World& processWorld();
 
-    /// Redirect `instance()` to `world`, or clear redirect with nullptr
-    /// (falls back to `processWorld()`). SceneManager::setCurrent owns this.
+    /// Set the active Scene World. SceneManager::setCurrent owns this redirect;
+    /// an explicit presentation tick can use another World for its callbacks.
     static void setActiveWorld(World* world) noexcept;
     static World* activeWorld() noexcept;
 
@@ -91,6 +90,7 @@ public:
     void destroyEntity(Entity* e);
     /// Bulk scene replacement; no outside entities survive, so no attachment conversion is needed.
     void clearEntities();
+    /// Find the most recently named live entity with this name.
     Entity* findEntity(const char* name) const;
     Entity* findEntity(uint32_t id) const;
     std::vector<Entity*> getAllEntities() const;
@@ -162,7 +162,7 @@ private:
     std::vector<std::unique_ptr<ISystem>> _systems;
     std::vector<std::unique_ptr<Entity>> _entities;
     std::unordered_map<size_t, std::unique_ptr<IComponentStorage>> _componentStorages;
-    std::unordered_map<std::string, uint32_t> _entityNameMap;
+    std::unordered_map<std::string, std::vector<uint32_t>> _entityNameMap;
     uint32_t _nextEntityId = 1;
     bool _initialized = false;
     float _presentationAlpha = 1.f;

@@ -191,6 +191,7 @@ AYEditor 隐藏窗口测试验证；两者的证据边界分别记录。
 `canDestroyEntity` 预检无法无损脱离的剪切/奇异情况；普通删除拒绝这类操作。
 `clearEntities` 用于整体替换 Scene，不保留外部节点。名称不是关系键：运行期同 World
 句柄校验版本，Scene schema5 保存独立 persistentId、kind、owner、spatialParent 与 spatial 对象。
+`findEntity(name)` 优先返回最近设置该名称的存活实体。该实体改名或移除后，查找恢复到其他同名实体。
 旧 schema1..4 的显式/迁移 Transform 升级为空间属性；其余实体为数据。
 加载先创建全部实体，再恢复关系；重复身份、未知类型、悬空或循环关系失败并走既有回滚。
 
@@ -239,6 +240,7 @@ World 拥有其表现状态；CameraFrame 提供统一未抖动屏幕/世界/射
 ## 公开接口
 
 组件实例 ID 在同一 Entity 内唯一；恢复 ID 时，冲突或已恢复后的改号均被拒绝。
+生成的实体和组件标识使用 32 个 ASCII 十六进制字符，独立于进程区域设置。
 Scene 先读取实体全部显式组件，再执行依赖补建回调，Sprite/Camera 与 Transform
 在文件中的顺序不影响装载。Actor schema 3 保留显式 Transform 的槽位 ID；
 仅当类未声明 Transform 时才补建兼容旧资产的默认槽位，继承不能删除根 Transform。

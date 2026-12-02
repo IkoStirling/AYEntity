@@ -20,6 +20,17 @@ namespace ayt::entity
 namespace {
 
 World* g_activeWorld = nullptr;
+thread_local World* g_presentationWorld = nullptr;
+
+class PresentationWorldScope {
+public:
+    explicit PresentationWorldScope(World& world)
+        : _previous(std::exchange(g_presentationWorld, &world)) {}
+    ~PresentationWorldScope() { g_presentationWorld = _previous; }
+
+private:
+    World* _previous;
+};
 
 } // namespace
 
@@ -46,6 +57,7 @@ World& World::processWorld() {
 }
 
 World& World::instance() {
+    if (g_presentationWorld) return *g_presentationWorld;
     return g_activeWorld ? *g_activeWorld : processWorld();
 }
 
@@ -153,6 +165,7 @@ void World::fixedUpdate(math::DetFloat32 fixedDt) {
 }
 
 void World::updatePresentation(float dt, float interpolationAlpha) {
+    const PresentationWorldScope executingWorld(*this);
     if (!std::isfinite(interpolationAlpha)) interpolationAlpha = 0.f;
     if (interpolationAlpha < 0.0f) interpolationAlpha = 0.0f;
     if (interpolationAlpha > 1.0f) interpolationAlpha = 1.0f;
@@ -257,7 +270,7 @@ void World::destroySingleEntity(Entity* e) {
 Entity* World::findEntity(const char* name) const {
     if (!name) return nullptr;
     auto it = _entityNameMap.find(name);
-    return (it == _entityNameMap.end()) ? nullptr : findEntity(it->second);
+    return (it == _entityNameMap.end()) ? nullptr : findEntity(it->second.back());
 }
 
 Entity* World::findEntity(uint32_t id) const {
