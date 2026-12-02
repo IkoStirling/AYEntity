@@ -25,7 +25,8 @@ struct SpacePortalView {
 /// the exit plane. Position and view matrix must describe the same rigid
 /// camera; region, scene and perspective projection must be set. Output
 /// dimensions must match the source viewport. The
-/// camera must stand on the entrance's visible side and face the opening.
+/// camera must stand on the entrance's visible side, with at least one corner
+/// of the opening in front of the view plane.
 /// This plans one hop; recursive hosts may invoke it again with the child view.
 bool planSpacePortalView(const World& world, SpacePortalId portalId,
     const render::CameraRenderView& sourceView,

@@ -56,8 +56,6 @@ float projectedPortalPixels(const SpacePortal& portal,
     if (view.spaceRegionId!=portal.source || !portal.enabled) return 0;
     const auto normal=portal.entrance.rotation*math::FVector3{0,0,1};
     if ((view.position-portal.entrance.position).dot(normal)<=1.0e-4f) return 0;
-    const auto forward=math::FVector3{view.view(2,0),view.view(2,1),view.view(2,2)};
-    if (forward.dot(portal.entrance.position-view.position)<=0) return 0;
     const auto right=portal.entrance.rotation*math::FVector3{portal.halfWidth,0,0};
     const auto up=portal.entrance.rotation*math::FVector3{0,portal.halfHeight,0};
     const auto center=portal.entrance.position;
@@ -132,7 +130,11 @@ bool planSpacePortalView(const World& world, SpacePortalId portalId,
     const auto front = portal->entrance.rotation * math::FVector3{0,0,1};
     if ((sourceView.position-portal->entrance.position).dot(front) <= 1.0e-4f)
         return false;
-    if (sourceForward.dot(portal->entrance.position-sourceView.position) <= 0)
+    const auto right = portal->entrance.rotation * math::FVector3{portal->halfWidth,0,0};
+    const auto up = portal->entrance.rotation * math::FVector3{0,portal->halfHeight,0};
+    const float furthestCorner = sourceForward.dot(portal->entrance.position-sourceView.position)
+        + std::fabs(sourceForward.dot(right)) + std::fabs(sourceForward.dot(up));
+    if (furthestCorner <= 0)
         return false;
     SpacePose mapped;
     if (!world.connectedSpaces().mapPose(portalId,{sourceView.position,{0,0,0,1}},mapped))

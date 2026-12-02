@@ -8,6 +8,54 @@ using namespace ayt::entity;
 namespace math = ayt::math;
 
 TEST_SUITE(ConnectedSpaceRenderTests)
+TEST_CASE(tilted_portal_remains_visible_with_its_center_behind_the_eye) {
+    auto& world = World::instance();
+    CHECK(world.initialize());
+    auto& graph = world.connectedSpaces();
+    CHECK(graph.addRegion(1));
+    CHECK(graph.addRegion(2));
+    SpacePortal portal;
+    portal.id = 9;
+    portal.source = 1;
+    portal.destination = 2;
+    portal.halfWidth = 3.5f;
+    portal.halfHeight = 1.0f;
+    portal.entrance.position = {-0.4f, 0, -0.005f};
+    portal.entrance.rotation = math::FQuaternion::fromAxisAngle(
+        {0, 1, 0}, math::radians(126.8699f));
+    portal.exit.position = {10, 0, 0};
+    CHECK(graph.setPortal(portal));
+    ayt::render::RenderScene scene;
+    ayt::render::CameraRenderView source;
+    source.id = 77;
+    source.scene = &scene;
+    source.spaceRegionId = 1;
+    source.width = 320;
+    source.height = 240;
+    source.projection = math::lh::perspective(math::radians(75.0f), 4.0f / 3.0f, 0.1f, 100.0f);
+    source.view = math::lh::lookAt({0, 0, 0}, {0, 0, 1}, {0, 1, 0});
+    SpacePortalView plan;
+    CHECK(planSpacePortalView(world, 9, source, 7, {44}, plan));
+    ayt::render::Renderer renderer;
+    ayt::render::InitDesc desc;
+    desc.backend = ayt::render::Backend::Noop;
+    desc.width = source.width;
+    desc.height = source.height;
+    const bool initialized = renderer.initialize(desc);
+    CHECK(initialized);
+    if (initialized) {
+        SpacePortalViewScheduler scheduler(renderer);
+        SpacePortalScheduleOptions options;
+        options.minProjectedPixels = 50000.0f;
+        CHECK(scheduler.build(world, source, options));
+        CHECK(scheduler.views().size() == 2);
+    }
+    portal.entrance.position = {-10, 0, -10};
+    CHECK(graph.setPortal(portal));
+    CHECK_FALSE(planSpacePortalView(world, 9, source, 7, {44}, plan));
+    world.shutdown();
+}
+
 TEST_CASE(live_camera_mapping_clip_plane_and_surface_share_portal) {
     World& world=World::instance(); CHECK(world.initialize());
     auto& graph=world.connectedSpaces();
