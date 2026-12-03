@@ -613,11 +613,17 @@ bool loadScene(World& world, const std::string& path,
         return false;
     }
 
-    if (!serializer->loadFromFile(path)) {
+    const auto sourceText = ayt::io::File::readAllTextUtf8(path);
+    if (sourceText.empty()) {
         if (outError) {
             outError->code = ayt::serializer::SerializeError::Code::InvalidInput;
             outError->message = "failed to read scene file";
         }
+        return false;
+    }
+    serializer->deserialize(sourceText);
+    if (!serializer->lastError().ok()) {
+        if (outError) *outError = serializer->lastError();
         return false;
     }
 

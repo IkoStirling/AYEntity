@@ -254,6 +254,8 @@ World 拥有其表现状态；CameraFrame 提供统一未抖动屏幕/世界/射
 
 ## 公开接口
 
+`loadScene` 接受 UTF-8 文件路径。场景 JSON 无法解析时返回诊断，并保留当前 World。
+
 组件实例 ID 在同一 Entity 内唯一；恢复 ID 时，冲突或已恢复后的改号均被拒绝。
 生成的实体和组件标识使用 32 个 ASCII 十六进制字符，独立于进程区域设置。
 Scene 先读取实体全部显式组件，再执行依赖补建回调，Sprite/Camera 与 Transform

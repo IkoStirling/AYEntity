@@ -9,10 +9,12 @@
 #include <AYEntity/components/SkeletonComponent.h>
 #include <AYEntity/components/TransformComponent.h>
 #include <AYEntity/components/HealthComponent.h>
+#include <AYIO/File.h>
 #include <AYTest.h>
 
 #include <cstring>
 #include <cstdio>
+#include <filesystem>
 
 using namespace ayt::entity;
 
@@ -82,6 +84,38 @@ Entity* createCharacterAuthoringEntity(const char* name)
 } // namespace
 
 TEST_SUITE(SceneSerializer)
+
+TEST_CASE(load_reads_a_unicode_scene_filename_and_rejects_bad_json_before_mutating_world)
+{
+    const auto nativePath = ayt::test::testTmpDir()
+        / std::filesystem::path(u8"场景-\U0001F680.scn");
+    const auto encodedPath = nativePath.u8string();
+    const std::string path(encodedPath.begin(), encodedPath.end());
+    const std::string scene = R"({"__schemaVersion":3,"entities":[{"id":1,"name":"LoadedUnicode","components":[]}]})";
+    CHECK(ayt::io::File::writeAllTextUtf8(path, scene));
+
+    World& world = World::instance();
+    world.initialize();
+    ayt::serializer::SerializeError error;
+    CHECK(loadScene(world, path, &error));
+    CHECK(error.ok());
+    auto* loaded = world.findEntity("LoadedUnicode");
+    CHECK_NOT_NULL(loaded);
+    const auto id = loaded ? loaded->getId() : 0;
+
+    CHECK(ayt::io::File::writeAllTextUtf8(path, "{"));
+    CHECK_FALSE(loadScene(world, path, &error));
+    CHECK_FALSE(error.ok());
+    auto* retained = world.findEntity("LoadedUnicode");
+    CHECK(retained == loaded);
+    CHECK(retained && retained->getId() == id);
+
+    std::error_code ignored;
+    std::filesystem::remove(nativePath, ignored);
+    CHECK_FALSE(loadScene(world, path, &error));
+    CHECK(error.message == "failed to read scene file");
+    world.shutdown();
+}
 
 TEST_CASE(intrinsic_spatial_gravity_roundtrip_and_validation)
 {
