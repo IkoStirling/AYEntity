@@ -12,6 +12,8 @@ class World;
 class ParticleSimulationSystem : public ISystem {
 public:
     static constexpr int kPriority=470;
+    /// World allocation limit. A paused GPU effect may wait for a new reservation
+    /// while a checkpoint preserves its current state.
     uint32_t maxParticles=100000;
     uint32_t liveParticles=0;
     uint32_t gpuEmitters=0,gpuReservedParticles=0;
@@ -42,6 +44,9 @@ public:
     void onUpdate(float) override {}
     void buildRenderScene(render::RenderScene& scene);
     std::shared_ptr<ParticleGpuState> gpuState() const { return _gpuState.lock(); }
+    /// A suspended effect is controlled by GPU playback while neither backend
+    /// advances its particles.
+    bool isGpuPlaybackSuspended(uint64_t identity) const;
 private:
     struct Batch { render::ParticleDrawData geometry; render::DrawPayload2D payload; };
     struct Material { render::TextureHandle texture; render::MaterialHandle material; };

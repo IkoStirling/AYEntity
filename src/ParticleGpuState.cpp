@@ -9,10 +9,16 @@
 #include <stdexcept>
 #if defined(AY_ENTITY_PARTICLE_GPU)
 #include <AYParticle/GpuParticle.h>
+#include <AYParticle/detail/GpuEmitterCheckpoint.h>
+#include <AYRenderer/detail/GpuRgba32fReadback.h>
 #endif
 namespace ayt::entity {
 struct ParticleGpuState::Impl {
 #if defined(AY_ENTITY_PARTICLE_GPU)
+    struct Checkpoint {
+        particle::detail::GpuEmitterClock clock;
+        std::shared_ptr<render::detail::GpuRgba32fReadback> pixels;
+    };
     struct Entry {
         particle::EffectAsset asset;
         std::vector<std::unique_ptr<particle::GpuEmitter>> emitters;
@@ -20,10 +26,14 @@ struct ParticleGpuState::Impl {
         std::vector<bool> started,enabled;
         std::vector<float> delays;
         std::vector<particle::Vec3> centers;
+        std::vector<Checkpoint> checkpoint;
+        bool checkpointLost=false;
         uint64_t cycle=0;
         uint64_t restart=0,clear=0;
         double phase=0;
         bool playing=false;
+
+        bool suspended() const noexcept { return !checkpoint.empty() || checkpointLost; }
     };
     // Entries must die before the context; all live inside the scene builder callback.
     std::unique_ptr<particle::GpuParticleContext> context;
@@ -45,6 +55,10 @@ void ParticleGpuState::endFrame() {
 #endif
 }
 bool ParticleGpuState::select(uint64_t key,const particle::EffectAsset& asset,int policy,uint32_t allowance,std::string& status) {
+    return select(key,asset,policy,allowance,status,nullptr);
+}
+bool ParticleGpuState::select(uint64_t key,const particle::EffectAsset& asset,int policy,uint32_t allowance,std::string& status,
+                              const particle::PlaybackControl* transport) {
     if(policy==0) { status="CPU"; return false; }
 #if defined(AY_ENTITY_PARTICLE_GPU)
     auto& state=*_impl;
@@ -56,11 +70,64 @@ bool ParticleGpuState::select(uint64_t key,const particle::EffectAsset& asset,in
         if(!particle::GpuEmitter::validate(particle::layerEffect(emitter),&error)) return fallback(emitter.name+": "+error);
         capacity+=particle::layerEffect(emitter).capacity;
     }
-    if(capacity>allowance) return fallback("World particle budget cannot reserve GPU capacity");
+    auto found=state.entries.find(key);
+    if(found!=state.entries.end()&&found->second.suspended()
+       &&(!transport||!transport->playing||found->second.restart!=transport->restart
+          ||found->second.clear!=transport->clear||!(found->second.asset==asset))) {
+        state.entries.erase(found);
+        found=state.entries.end();
+    }
+    const auto suspend=[&](const char* message) {
+        state.seen.insert(key);
+        status=message;
+        return false;
+    };
+    const auto checkpointLost=[&] {
+        auto& entry=found->second;
+        entry.checkpoint.clear();
+        entry.checkpointLost=true;
+        entry.emitters.clear();
+        entry.textures.clear();
+        return suspend("GPU particle checkpoint unavailable: restart playback to continue");
+    };
+    if(capacity>allowance) {
+        if(found==state.entries.end()||!transport) return fallback("World particle budget cannot reserve GPU capacity");
+        auto& entry=found->second;
+        if(entry.checkpointLost) return checkpointLost();
+        if(entry.suspended()) return suspend("GPU paused: waiting for World particle capacity");
+        if(!transport->paused||!transport->playing||transport->stepSeconds>0||entry.restart!=transport->restart
+           ||entry.clear!=transport->clear||!(entry.asset==asset)) {
+            return fallback("World particle budget cannot reserve GPU capacity");
+        }
+        try {
+            entry.checkpoint.reserve(entry.emitters.size());
+            for(auto& emitter:entry.emitters) {
+                const auto image=particle::detail::GpuEmitterCheckpointAccess::capture(*emitter,render::kParticleComputeView);
+                auto readback=render::detail::queueGpuRgba32fReadback(image.texture,image.width,image.height,render::kParticleComputeView);
+                if(!readback) return checkpointLost();
+                entry.checkpoint.push_back({image.clock,std::move(readback)});
+            }
+        } catch(const std::exception&) {
+            return checkpointLost();
+        }
+        entry.emitters.clear();
+        entry.textures.clear();
+        return suspend("GPU paused: waiting for World particle capacity");
+    }
     if(!state.failure.empty()) return fallback(state.failure);
+    const bool resuming=found!=state.entries.end()&&found->second.suspended();
+    if(resuming) {
+        const auto& entry=found->second;
+        if(entry.checkpointLost) return checkpointLost();
+        if(std::any_of(entry.checkpoint.begin(),entry.checkpoint.end(),[](const auto& part){return part.pixels->pending;})) {
+            return suspend("GPU paused: restoring particle checkpoint");
+        }
+        if(std::any_of(entry.checkpoint.begin(),entry.checkpoint.end(),[](const auto& part){return part.pixels->pixels.empty();})) {
+            return checkpointLost();
+        }
+    }
     try {
         if(!state.context) state.context=std::make_unique<particle::GpuParticleContext>();
-        auto found=state.entries.find(key);
         if(found==state.entries.end() || !(found->second.asset==asset)) {
             Impl::Entry entry; entry.asset=asset; entry.started.resize(asset.emitters.size(),false); entry.enabled.resize(asset.emitters.size(),true); entry.delays.resize(asset.emitters.size()); entry.centers.resize(asset.emitters.size());
             for(const auto& emitter:asset.emitters) {
@@ -68,6 +135,11 @@ bool ParticleGpuState::select(uint64_t key,const particle::EffectAsset& asset,in
                 entry.textures.push_back(nullptr);
             }
             found=state.entries.insert_or_assign(key,std::move(entry)).first;
+        } else if(resuming) {
+            for(const auto& source:asset.emitters) {
+                found->second.emitters.push_back(std::make_unique<particle::GpuEmitter>(*state.context,particle::layerEffect(source)));
+                found->second.textures.push_back(nullptr);
+            }
         }
         // Changed resource snapshots update texture bytes without restarting motion.
         for(size_t index=0;index<asset.emitters.size();++index) {
@@ -77,22 +149,43 @@ bool ParticleGpuState::select(uint64_t key,const particle::EffectAsset& asset,in
             auto& resources=resource::ResourceManager::instance();
             auto texture=resources.load<resource::ITexture>(logical);
             if(!texture||resources.hasLoadFailed(logical)||texture->getFormat()!=resource::TextureFormat::RGBA8
-                ||texture->getWidth()>65535||texture->getHeight()>65535||!texture->getMipmapData())
+                ||texture->getWidth()>65535||texture->getHeight()>65535||!texture->getMipmapData()) {
+                if(resuming) return checkpointLost();
                 return fallback("texture needs a valid RGBA8 sprite: "+path);
+            }
             if(found->second.textures[index]!=texture) {
                 found->second.emitters[index]->setTexture(uint16_t(texture->getWidth()),uint16_t(texture->getHeight()),
                     texture->getMipmapData(),size_t(texture->getWidth())*texture->getHeight()*4);
                 found->second.textures[index]=std::move(texture);
             }
         }
+        if(resuming) {
+            auto& entry=found->second;
+            for(size_t n=0;n<entry.emitters.size();++n) {
+                const auto& part=entry.checkpoint[n];
+                particle::detail::GpuEmitterCheckpointAccess::restore(*entry.emitters[n],render::kParticleComputeView,
+                    part.clock,part.pixels->pixels);
+            }
+            entry.checkpoint.clear();
+        }
         state.seen.insert(key); status="GPU"; return true;
     } catch(const std::exception& ex) {
+        if(resuming) return checkpointLost();
         if(!state.context) state.failure=ex.what();
         return fallback(ex.what());
     }
 #else
-    (void)key; (void)asset; (void)allowance;
+    (void)key; (void)asset; (void)allowance; (void)transport;
     status="CPU fallback: GPU backend is not built"; return false;
+#endif
+}
+bool ParticleGpuState::suspended(uint64_t key) const {
+#if defined(AY_ENTITY_PARTICLE_GPU)
+    const auto found=_impl->entries.find(key);
+    return found!=_impl->entries.end() && _impl->seen.contains(key) && found->second.suspended();
+#else
+    (void)key;
+    return false;
 #endif
 }
 void ParticleGpuState::update(uint64_t key,float dt,const particle::Pose& parent,particle::PlaybackControl& control,uint16_t computeView) {

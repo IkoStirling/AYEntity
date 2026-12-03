@@ -211,3 +211,20 @@ if(TARGET AYEntityParticleIntegration)
     endif()
     ay_add_test(AYEntity_ParticleTests)
 endif()
+
+option(AY_ENTITY_BUILD_PARTICLE_GPU_TESTS "Build the Windows D3D11 particle budget regression" OFF)
+if(AY_ENTITY_BUILD_PARTICLE_GPU_TESTS AND WIN32 AND AY_ENABLE_AYSCENE
+    AND TARGET AYEntityParticleIntegration AND TARGET AYParticleGpu AND TARGET bgfx::bgfx)
+    add_executable(AYEntity_ParticleGpuBudgetTests ParticleGpuBudgetTests.cpp)
+    target_include_directories(AYEntity_ParticleGpuBudgetTests PRIVATE ../src)
+    target_link_libraries(AYEntity_ParticleGpuBudgetTests PRIVATE
+        AYEntityCore AYEntityParticleIntegration AYParticleGpu AYRenderer
+        AYCore AYSerializer AYGameLoop AYScene bgfx::bgfx)
+    if(MSVC)
+        target_link_options(AYEntity_ParticleGpuBudgetTests PRIVATE /DEBUG:NONE /INCREMENTAL:NO)
+    endif()
+    foreach(phase IN ITEMS pause resume stop cpu gravity world)
+        ay_add_test(AYEntity_ParticleGpuBudgetTests NAME AYEntity_ParticleGpuBudget_${phase}
+            ARGS ${phase} LABELS "ayentity;particle;gpu" RUN_SERIAL TIMEOUT 60)
+    endforeach()
+endif()

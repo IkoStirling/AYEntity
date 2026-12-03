@@ -13,6 +13,9 @@ public:
     void beginFrame();
     void endFrame();
     bool select(uint64_t key,const particle::EffectAsset& asset,int policy,uint32_t allowance,std::string& status);
+    bool select(uint64_t key,const particle::EffectAsset& asset,int policy,uint32_t allowance,std::string& status,
+                const particle::PlaybackControl* transport);
+    bool suspended(uint64_t key) const;
     void update(uint64_t key,float dt,const particle::Pose& pose,particle::PlaybackControl& control,
                 uint16_t computeView=render::kParticleComputeView);
     uint32_t count(uint64_t key) const;

@@ -166,7 +166,7 @@ void ParticleSimulationSystem::onUpdate(float dt) {
         const bool wasGpu=component.usingGpu;
         const auto other=used-before+reserved;
         const uint32_t allowance=other<maxParticles?uint32_t(maxParticles-other):0;
-        component.usingGpu=!_gravityQuery&&gpu&&gpu->select(key,asset,policy,allowance,component.backendStatus);
+        component.usingGpu=!_gravityQuery&&gpu&&gpu->select(key,asset,policy,allowance,component.backendStatus,&component.playback);
         if(_gravityQuery) component.backendStatus="CPU: spatial gravity query";
         else if(!gpu) component.backendStatus=policy==0?"CPU":"CPU fallback: scene renderer is unavailable";
         component.gpuCapacity=0;
@@ -175,6 +175,8 @@ void ParticleSimulationSystem::onUpdate(float dt) {
             reserved+=component.gpuCapacity; gpuEmitters+=gpu->count(key);
             component.runtime->stop(true); used-=before;
         } else if(wasGpu) {
+            // A suspended checkpoint skips CPU updates. Keep the fallback ready
+            // if the host later selects CPU or removes the GPU integration.
             if(component.playback.playing) component.runtime->play();
             if(component.playback.paused) component.runtime->pause();
         }
@@ -199,6 +201,7 @@ void ParticleSimulationSystem::onUpdate(float dt) {
         if(emitter->usingGpu) {
             gpu->update(emitter->playback.identity,dt,poseOf(*entity,alpha),emitter->playback); continue;
         }
+        if(gpu&&gpu->suspended(emitter->playback.identity)) continue;
         const size_t before=emitter->runtime->particles().size();
         // Budget includes every other emitter's still-live particles.
         used-=before;
@@ -213,6 +216,7 @@ void ParticleSimulationSystem::onUpdate(float dt) {
         if(effect->usingGpu) {
             gpu->update(effect->playback.identity,dt,poseOf(*entity,alpha),effect->playback); continue;
         }
+        if(gpu&&gpu->suspended(effect->playback.identity)) continue;
         const size_t before=effect->runtime->liveParticles(); used-=before;
         const auto allowed=used+reserved<maxParticles ? static_cast<uint32_t>(maxParticles-used-reserved) : 0;
         effect->runtime->update(dt,poseOf(*entity,alpha),allowed,&collision,_gravityQuery,allowed);
@@ -227,6 +231,10 @@ void ParticleSimulationSystem::onUpdate(float dt) {
 ParticleRenderSystem::~ParticleRenderSystem() {
     if (auto* subsystem=render::RendererSubSystem::findRegistered())
         subsystem->renderer().destroyMesh(_quad);
+}
+bool ParticleRenderSystem::isGpuPlaybackSuspended(uint64_t identity) const {
+    const auto gpu=gpuState();
+    return gpu&&gpu->suspended(identity);
 }
 void ParticleRenderSystem::onStart() {
     if (auto* renderer=render::RendererSubSystem::findRegistered()) {
