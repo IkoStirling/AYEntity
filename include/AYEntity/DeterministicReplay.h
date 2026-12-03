@@ -5,9 +5,9 @@ namespace ayt::entity {
 /** @brief Single-segment .rpl adapter using AYEntity's assigned event namespace.
  * @note Link AYEntity::Determinism. Seal the same session configuration first.
  * Records canonical tick inputs, post-tick field witnesses, periodic restart
- * checkpoints and an explicit completion seal. The file is capped at 256 MiB;
- * rotation/segment chaining is not part of this adapter. I/O failure stops
- * recording and cannot undo a tick already executed. Check error() immediately.
+ * checkpoints and an explicit completion seal. Limits are 256 MiB each for
+ * stored bytes and decoded payload, and 100,000 records including the seal and
+ * container end. Rotation is unsupported. Check error() immediately.
  */
 class DetReplayWriter {
 public:
@@ -15,6 +15,8 @@ public:
     ~DetReplayWriter();
     /// Start at nextTick=0; extensionless base paths receive .rpl before _000 rotation naming.
     bool begin(DeterministicSession& session,std::string basePath,std::uint32_t checkpointInterval=300);
+    /// Record count overflow rejects the step before simulation and leaves its prefix sealable.
+    /// An I/O failure or witness byte overflow after simulation stops recording without undoing the tick.
     bool advance(DetTickInput input);
     bool finish();
     std::string path() const;

@@ -9,7 +9,11 @@ namespace ayt::entity {
 using namespace detwire;
 namespace {
 constexpr std::uint32_t manifestEvent=0x20001,inputEvent=0x20002,witnessEvent=0x20003,checkpointEvent=0x20004,endEvent=0x20005;
-constexpr std::size_t fileLimit=256*1024*1024;
+constexpr std::size_t fileLimit=replay::kReplayPlayerFileCap;
+constexpr std::size_t decodedLimit=256*1024*1024;
+constexpr std::size_t recordLimit=100000;
+constexpr std::size_t sealRecords=2;  // Adapter completion and Foundation SessionEnd.
+constexpr std::size_t sealBytes=2*sizeof(std::uint32_t)+3*sizeof(std::uint64_t);
 std::vector<std::uint8_t> completion(std::uint64_t tick,std::uint64_t hash) {Writer w;w.u32(0x45534441);w.u32(1);w.u64(tick);w.u64(hash);return w.finish();}
 }
 struct DetReplayWriter::Impl {
@@ -17,12 +21,20 @@ struct DetReplayWriter::Impl {
     std::unique_ptr<replay::FileReplayRecorder> recorder;
     std::uint32_t interval=300;
     std::uint64_t next=0;
+    std::size_t writtenRecords=0,decodedBytes=0;
     bool failed=false,finished=false;
     std::string error;
     bool fail(std::string e){failed=true;error=std::move(e);return false;}
+    bool fitsByteBudget(std::size_t records,std::size_t bytes) const {
+        return bytes<=decodedLimit-decodedBytes
+            && bytes+records*sizeof(replay::ReplayEventHeader)<=fileLimit-recorder->bytesWritten();
+    }
     bool record(std::uint64_t tick,std::uint32_t type,const std::vector<std::uint8_t>& bytes) {
-        if(failed || recorder->bytesWritten()+bytes.size()+1024>=fileLimit)return fail("Replay file size limit");
-        if(!recorder->recordEvent(tick,type,bytes.data(),bytes.size()) || recorder->rotationIndex()!=0)return fail("Replay write/rotation failure");return true;
+        if(!recorder->recordEvent(tick,type,bytes.data(),bytes.size()) || recorder->rotationIndex()!=0)
+            return fail("Replay write/rotation failure");
+        ++writtenRecords;
+        decodedBytes+=bytes.size();
+        return true;
     }
 };
 DetReplayWriter::DetReplayWriter():_impl(std::make_unique<Impl>()) {}
@@ -36,20 +48,38 @@ bool DetReplayWriter::begin(DeterministicSession& session,std::string basePath,s
     std::memcpy(header.sceneName,"DeterministicSession",20);
     const auto rate=(math::DetFloat32::fromInt(1000)/session.fixedStep()).toUInt();header.tickRateMilliHz=rate.value_or(0);
     if(!p.recorder->beginSession(header))return p.fail("Replay open failed");
-    try {return p.record(0,manifestEvent,session.manifest()) && p.record(0,checkpointEvent,encodeDetCheckpoint(*initial));}
+    try {
+        const auto checkpoint=encodeDetCheckpoint(*initial);
+        if(!p.fitsByteBudget(2+sealRecords,session.manifest().size()+checkpoint.size()+sealBytes))
+            return p.fail("Replay initial state exceeds byte budget");
+        return p.record(0,manifestEvent,session.manifest()) && p.record(0,checkpointEvent,checkpoint);
+    }
     catch(const std::exception& e){return p.fail(e.what());}
 }
 bool DetReplayWriter::advance(DetTickInput input) {
     auto& p=*_impl;if(!p.recorder || p.failed || p.finished || !p.session || p.session->nextTick()!=p.next)return p.fail("Recording lost sequential tick ownership");
     if(!canonicalizeDetInput(input,p.error))return false;
+    const bool checkpointDue=(p.next+1)%p.interval==0;
+    const std::size_t tickRecords=checkpointDue?3:2;
+    if(tickRecords+sealRecords>recordLimit-p.writtenRecords) {
+        p.error="Replay record count limit";
+        return false;
+    }
     try {
         auto packet=encodeDetInput(input);
+        if(!p.fitsByteBudget(tickRecords+sealRecords,packet.size()+sealBytes)) {
+            p.error="Replay input exceeds remaining byte budget";
+            return false;
+        }
         if(!p.session->advance(input)){p.error=p.session->error();return false;}
         auto state=p.session->checkpoint();if(!state)return p.fail(p.session->error());
         auto witness=encodeDetCheckpoint(*state);
+        const auto tickBytes=packet.size()+witness.size()*(checkpointDue?2:1);
+        if(!p.fitsByteBudget(tickRecords+sealRecords,tickBytes+sealBytes))
+            return p.fail("Replay witness exceeds remaining byte budget after tick");
         if(!p.record(input.tick,inputEvent,packet) || !p.record(state->nextTick,witnessEvent,witness))return false;
         p.next=state->nextTick;
-        if(p.next%p.interval==0 && !p.record(p.next,checkpointEvent,witness))return false;
+        if(checkpointDue && !p.record(p.next,checkpointEvent,witness))return false;
         p.error.clear();return true;
     }catch(const std::exception& e){return p.fail(e.what());}
 }
@@ -83,10 +113,11 @@ bool DetReplayReader::open(std::string path) {
     if(player.open()!=replay::IReplayPlayer::Error::Ok || player.getHeader().schemaVersion!=1 || player.getHeader().rotationIndex!=0)return _impl->fail("Replay container open/version failed");
     bool complete=false,waiting=false,sawEnd=false;std::size_t byteBudget=0;std::optional<DetTickInput> pending;
     try {
-        for(unsigned records=0;records<100000;++records){
+        for(std::size_t records=0;records<recordLimit;++records){
             replay::ReplayEventHeader header{};std::vector<std::uint8_t> payload;bool legacy=false;
             if(player.readNextEvent(header,payload,&legacy)!=replay::IReplayPlayer::Error::Ok || legacy)throw std::runtime_error("Corrupt/legacy replay record");
-            byteBudget+=payload.size();if(byteBudget>fileLimit)throw std::runtime_error("Decoded replay size limit");
+            if(payload.size()>decodedLimit-byteBudget)throw std::runtime_error("Decoded replay size limit");
+            byteBudget+=payload.size();
             if(header.eventType==replay::kEvtFoundation_SessionEnd){if(!complete)throw std::runtime_error("Replay missing completion seal");sawEnd=true;break;}
             if(header.eventType==replay::kEvtFoundation_SessionBegin){if(records!=0 || header.tick!=0 || !p.manifest.empty())throw std::runtime_error("Unexpected foundation session marker");continue;}
             if(complete)throw std::runtime_error("Records after completion seal");

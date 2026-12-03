@@ -455,7 +455,9 @@ Present/Bridge 可独立更新且不得改 Sim 字段。World 须晚于 session 
 
 `DetReplayWriter` 保存 manifest、输入、完整 post-tick witness、周期 checkpoint 和
 completion seal；Reader 严格校验后通过同一 advance 路径回放/seek，给出首个
-tick/entity/schema/field 分歧。单段 256 MiB，未 finish 文件拒绝；I/O 失败不回滚
+tick/entity/schema/field 分歧。单段存储和累计解码各 256 MiB，最多 100,000 条记录。
+写入端为完成封印预留预算，记录数到限时拒绝下一 tick，已接受的前缀仍可 finish。
+未 finish 文件拒绝；写入失败或 tick 后 witness 超出预算不回滚
 已执行 tick。构建目标包含 `AYEntity_DeterministicSessionTests/Worker`，CTest 的
 `AYEntity_DeterministicSessionProcesses` 比较四个独立进程的 10000 tick 与完整状态。
 接入示例、容量、软件 profiles 和失败语义见[第六阶段](../../AYDocs/DETERMINISTIC-SESSION-STAGE6.md)。

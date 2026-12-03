@@ -178,6 +178,74 @@ TEST_CASE(replay_roundtrip_seek_and_different_registration_order) {
         CHECK_TRUE(!firstDetDifference(final,*f.session->checkpoint()));CHECK_TRUE(reader.seek(*f.session,16));CHECK_TRUE(f.session->nextTick()==16);
         for(unsigned i=16;i<30 && !reader.atEnd();++i)CHECK_TRUE(reader.advance(*f.session));CHECK_TRUE(reader.atEnd());CHECK_TRUE(!firstDetDifference(final,*f.session->checkpoint()));}
 }
+TEST_CASE(replay_record_limit_keeps_the_accepted_prefix_sealable) {
+    for (const auto interval : {300u, 1u}) {
+        ReplayPath path;
+        Fixture fixture;
+        auto& session = *fixture.session;
+        CHECK_TRUE(session.seal());
+        DetReplayWriter writer;
+        CHECK_TRUE(writer.begin(session, path.base, interval));
+        const std::uint64_t acceptedLimit = interval == 300 ? 49915 : 33332;
+        std::uint64_t accepted = 0;
+        while (accepted < acceptedLimit && writer.advance({accepted, 1, {}})) ++accepted;
+        CHECK(accepted == acceptedLimit);
+        CHECK_FALSE(writer.advance({accepted, 1, {}}));
+        CHECK(writer.error() == "Replay record count limit");
+        CHECK(session.nextTick() == accepted);
+        CHECK_TRUE(writer.finish());
+
+        DetReplayReader reader;
+        CHECK_TRUE(reader.open(path.file));
+        CHECK(reader.tickCount() == accepted);
+        CHECK_TRUE(reader.seek(session, accepted));
+        CHECK(reader.atEnd());
+    }
+}
+
+TEST_CASE(replay_decoded_payload_budget_includes_witness_before_writing) {
+    ReplayPath path;
+    Fixture fixture;
+    auto& session = *fixture.session;
+    CHECK_TRUE(session.seal());
+    const auto initial = session.checkpoint();
+    CHECK(initial.has_value());
+    if (!initial) return;
+    const std::size_t witnessBytes = encodeDetCheckpoint(*initial).size();
+    constexpr std::size_t byteLimit = 256 * 1024 * 1024;
+    constexpr std::size_t sealBytes = 32;
+    DetReplayWriter writer;
+    CHECK_TRUE(writer.begin(session, path.base, UINT32_MAX));
+
+    DetTickInput packet{0, 1, {{1, 0, 1, std::vector<std::uint8_t>(60 * 1024)}}};
+    const auto packetBytes = encodeDetInput(packet).size();
+    const auto available = byteLimit - session.manifest().size() - witnessBytes - sealBytes;
+    const auto stepBytes = packetBytes + witnessBytes;
+    auto fittingTicks = available / stepBytes;
+    auto remainder = available % stepBytes;
+    // Leave sufficient room for the packet but insufficient room for its witness.
+    if (remainder < packetBytes - packet.commands.front().payload.size()) {
+        --fittingTicks;
+        remainder += stepBytes;
+    }
+    std::size_t tick = 0;
+    while (tick < fittingTicks) {
+        packet.tick = tick;
+        if (!writer.advance(packet)) break;
+        ++tick;
+    }
+    CHECK(tick == fittingTicks);
+    if (tick != fittingTicks) return;
+    packet.tick = tick;
+    packet.commands.front().payload.resize(
+        remainder - (packetBytes - packet.commands.front().payload.size()));
+    CHECK_FALSE(writer.advance(packet));
+    CHECK(writer.error() == "Replay witness exceeds remaining byte budget after tick");
+    CHECK(session.nextTick() == tick + 1);
+    CHECK_FALSE(writer.finish());
+    CHECK(std::filesystem::file_size(writer.path()) < 10 * 1024 * 1024);
+}
+
 TEST_CASE(replay_missing_seal_corrupt_record_and_manifest_change_are_rejected) {
     ReplayPath path;
     {Fixture f;CHECK_TRUE(configure(*f.session));DetReplayWriter writer;CHECK_TRUE(writer.begin(*f.session,path.base));CHECK_TRUE(writer.advance(input(0)));}
