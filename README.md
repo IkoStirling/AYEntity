@@ -247,6 +247,7 @@ requestCameraCut 只标记渲染历史。换 World/相机/覆盖来源仍重置�
 CameraControllerComponent 提供跟随、死区、预判、中心边界、环绕、自由移动和震屏；
 碰撞使用宿主球扫掠 callback。CameraRuntimeSystem 由 Core/2D/Render bootstrap 幂等安装，
 World 拥有其表现状态；CameraFrame 提供统一未抖动屏幕/世界/射线查询。
+相机过渡按作者指定的有限非负秒数推进，零秒直接切镜。
 分屏由 RendererSubSystem 的显式 Forward view recipe 提供，最多16视图；Deferred 多视图
 不在当前契约内。用法与验证见 [相机系统](../../AYDocs/CAMERA-SYSTEM.md)。
 核心回归入口 `AYEntity_PerspectiveCameraTests`，2D 提交回归在 `AYEntityTest`。

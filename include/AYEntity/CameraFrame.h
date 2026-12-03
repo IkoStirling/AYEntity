@@ -178,11 +178,12 @@ inline CameraFrame blendCameraFrames(const CameraFrame& from, const CameraFrame&
 /// One transition state per viewport/domain; caller advances it exactly once per presentation frame.
 class CameraTransition {
 public:
+    /// Preserve the authored duration in seconds. A non-positive or non-finite duration cuts immediately.
     CameraFrame update(const CameraFrame& target, float dt, float duration, bool smooth = true) noexcept {
         if (!_initialized) { _last = target; _initialized = true; }
         if (_last.identity != target.identity) {
             _from = _last; _elapsed = 0;
-            _duration = std::isfinite(duration) ? std::clamp(duration, 0.f, 60.f) : 0;
+            _duration = std::isfinite(duration) ? std::max(duration, 0.f) : 0;
         }
         if ((_last.identity == target.identity && _last.cutGeneration != target.cutGeneration)
             || _last.projectionMode != target.projectionMode) _duration = 0;

@@ -145,6 +145,30 @@ TEST_CASE(world_runtime_advances_transitions_once_per_tick_and_per_viewport) {
     CHECK_FLOAT_EQ(runtime.present(a,1,false,1,false).position.x,0,0);
     runtime.resetView(0,false); CHECK_FLOAT_EQ(runtime.present(b,0,false,1,false).position.x,10,0);
 }
+TEST_CASE(world_runtime_preserves_authored_camera_blend_duration) {
+    CameraFixture fixture;
+    auto& runtime = cameraRuntime(fixture.world);
+    auto start = lens(CameraProjection::Perspective);
+    start.identity = 1;
+    start.position.x = 0;
+    auto target = start;
+    target.identity = 2;
+    target.position.x = 10;
+    CHECK(rebuildCameraFrame(start));
+    CHECK(rebuildCameraFrame(target));
+
+    (void)runtime.present(start, 0, false, 90);
+    (void)runtime.present(start, 1, false, 30);
+    fixture.world.updatePresentation(15, 1);
+    CHECK_FLOAT_EQ(runtime.present(target, 1, false, 30).position.x, 5.f, 1e-5f);
+    (void)runtime.present(target, 0, false, 90);
+
+    fixture.world.updatePresentation(45, 1);
+    CHECK_FLOAT_EQ(runtime.present(target, 0, false, 90).position.x, 7.407407f, 1e-5f);
+    fixture.world.updatePresentation(30, 1);
+    CHECK_FLOAT_EQ(runtime.present(target, 0, false, 90).position.x, 10.f, 0.f);
+}
+
 TEST_CASE(follow_damping_is_frame_rate_independent_for_stationary_target) {
     CameraFixture fixture; auto* target=fixture.make("Target"); target->getComponent<Transform>()->position={10,0,0};
     auto* entity=fixture.make("Follow"); auto* c=entity->addComponent<CameraControllerComponent>();
